@@ -1,0 +1,14 @@
+{
+  "version": 2,
+  "dgSpecHash": "0FaAvhqcGP0=",
+  "success": true,
+  "projectFilePath": "/app/applet/NetGuard/NetGuard.PacketCapture/NetGuard.PacketCapture.csproj",
+  "expectedPackageFiles": [
+    "/root/.nuget/packages/packetdotnet/1.4.8/packetdotnet.1.4.8.nupkg.sha512",
+    "/root/.nuget/packages/sharppcap/6.3.1/sharppcap.6.3.1.nupkg.sha512",
+    "/root/.nuget/packages/system.memory/4.6.3/system.memory.4.6.3.nupkg.sha512",
+    "/root/.nuget/packages/system.runtime.compilerservices.unsafe/6.0.0/system.runtime.compilerservices.unsafe.6.0.0.nupkg.sha512",
+    "/root/.nuget/packages/system.text.encoding.codepages/9.0.5/system.text.encoding.codepages.9.0.5.nupkg.sha512"
+  ],
+  "logs": []
+}

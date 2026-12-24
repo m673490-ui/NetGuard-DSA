@@ -1,0 +1,15 @@
+/app/applet/NetGuard/NetGuard.Shared/bin/Debug/net8.0/NetGuard.Shared.deps.json
+/app/applet/NetGuard/NetGuard.Shared/bin/Debug/net8.0/NetGuard.Shared.dll
+/app/applet/NetGuard/NetGuard.Shared/bin/Debug/net8.0/NetGuard.Shared.pdb
+/app/applet/NetGuard/NetGuard.Shared/bin/Debug/net8.0/NetGuard.Domain.dll
+/app/applet/NetGuard/NetGuard.Shared/bin/Debug/net8.0/NetGuard.Domain.pdb
+/app/applet/NetGuard/NetGuard.Shared/obj/Debug/net8.0/NetGuard.Shared.csproj.AssemblyReference.cache
+/app/applet/NetGuard/NetGuard.Shared/obj/Debug/net8.0/NetGuard.Shared.GeneratedMSBuildEditorConfig.editorconfig
+/app/applet/NetGuard/NetGuard.Shared/obj/Debug/net8.0/NetGuard.Shared.AssemblyInfoInputs.cache
+/app/applet/NetGuard/NetGuard.Shared/obj/Debug/net8.0/NetGuard.Shared.AssemblyInfo.cs
+/app/applet/NetGuard/NetGuard.Shared/obj/Debug/net8.0/NetGuard.Shared.csproj.CoreCompileInputs.cache
+/app/applet/NetGuard/NetGuard.Shared/obj/Debug/net8.0/NetGuard.D70DDB9E.Up2Date
+/app/applet/NetGuard/NetGuard.Shared/obj/Debug/net8.0/NetGuard.Shared.dll
+/app/applet/NetGuard/NetGuard.Shared/obj/Debug/net8.0/refint/NetGuard.Shared.dll
+/app/applet/NetGuard/NetGuard.Shared/obj/Debug/net8.0/NetGuard.Shared.pdb
+/app/applet/NetGuard/NetGuard.Shared/obj/Debug/net8.0/ref/NetGuard.Shared.dll

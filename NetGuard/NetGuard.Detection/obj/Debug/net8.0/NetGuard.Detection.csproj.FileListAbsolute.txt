@@ -1,0 +1,17 @@
+/app/applet/NetGuard/NetGuard.Detection/bin/Debug/net8.0/NetGuard.Detection.deps.json
+/app/applet/NetGuard/NetGuard.Detection/bin/Debug/net8.0/NetGuard.Detection.dll
+/app/applet/NetGuard/NetGuard.Detection/bin/Debug/net8.0/NetGuard.Detection.pdb
+/app/applet/NetGuard/NetGuard.Detection/bin/Debug/net8.0/NetGuard.Domain.dll
+/app/applet/NetGuard/NetGuard.Detection/bin/Debug/net8.0/NetGuard.DSA.dll
+/app/applet/NetGuard/NetGuard.Detection/bin/Debug/net8.0/NetGuard.Domain.pdb
+/app/applet/NetGuard/NetGuard.Detection/bin/Debug/net8.0/NetGuard.DSA.pdb
+/app/applet/NetGuard/NetGuard.Detection/obj/Debug/net8.0/NetGuard.Detection.csproj.AssemblyReference.cache
+/app/applet/NetGuard/NetGuard.Detection/obj/Debug/net8.0/NetGuard.Detection.GeneratedMSBuildEditorConfig.editorconfig
+/app/applet/NetGuard/NetGuard.Detection/obj/Debug/net8.0/NetGuard.Detection.AssemblyInfoInputs.cache
+/app/applet/NetGuard/NetGuard.Detection/obj/Debug/net8.0/NetGuard.Detection.AssemblyInfo.cs
+/app/applet/NetGuard/NetGuard.Detection/obj/Debug/net8.0/NetGuard.Detection.csproj.CoreCompileInputs.cache
+/app/applet/NetGuard/NetGuard.Detection/obj/Debug/net8.0/NetGuard.B466FD76.Up2Date
+/app/applet/NetGuard/NetGuard.Detection/obj/Debug/net8.0/NetGuard.Detection.dll
+/app/applet/NetGuard/NetGuard.Detection/obj/Debug/net8.0/refint/NetGuard.Detection.dll
+/app/applet/NetGuard/NetGuard.Detection/obj/Debug/net8.0/NetGuard.Detection.pdb
+/app/applet/NetGuard/NetGuard.Detection/obj/Debug/net8.0/ref/NetGuard.Detection.dll

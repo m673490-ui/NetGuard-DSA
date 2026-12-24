@@ -1,0 +1,94 @@
+{
+  "version": 3,
+  "targets": {
+    "net8.0": {
+      "NetGuard.Domain/1.0.0": {
+        "type": "project",
+        "framework": ".NETCoreApp,Version=v8.0",
+        "compile": {
+          "bin/placeholder/NetGuard.Domain.dll": {}
+        },
+        "runtime": {
+          "bin/placeholder/NetGuard.Domain.dll": {}
+        }
+      }
+    }
+  },
+  "libraries": {
+    "NetGuard.Domain/1.0.0": {
+      "type": "project",
+      "path": "../NetGuard.Domain/NetGuard.Domain.csproj",
+      "msbuildProject": "../NetGuard.Domain/NetGuard.Domain.csproj"
+    }
+  },
+  "projectFileDependencyGroups": {
+    "net8.0": [
+      "NetGuard.Domain >= 1.0.0"
+    ]
+  },
+  "packageFolders": {
+    "/root/.nuget/packages/": {}
+  },
+  "project": {
+    "version": "1.0.0",
+    "restore": {
+      "projectUniqueName": "/app/applet/NetGuard/NetGuard.DSA/NetGuard.DSA.csproj",
+      "projectName": "NetGuard.DSA",
+      "projectPath": "/app/applet/NetGuard/NetGuard.DSA/NetGuard.DSA.csproj",
+      "packagesPath": "/root/.nuget/packages/",
+      "outputPath": "/app/applet/NetGuard/NetGuard.DSA/obj/",
+      "projectStyle": "PackageReference",
+      "configFilePaths": [
+        "/root/.nuget/NuGet/NuGet.Config"
+      ],
+      "originalTargetFrameworks": [
+        "net8.0"
+      ],
+      "sources": {
+        "https://api.nuget.org/v3/index.json": {}
+      },
+      "frameworks": {
+        "net8.0": {
+          "targetAlias": "net8.0",
+          "projectReferences": {
+            "/app/applet/NetGuard/NetGuard.Domain/NetGuard.Domain.csproj": {
+              "projectPath": "/app/applet/NetGuard/NetGuard.Domain/NetGuard.Domain.csproj"
+            }
+          }
+        }
+      },
+      "warningProperties": {
+        "warnAsError": [
+          "NU1605"
+        ]
+      },
+      "restoreAuditProperties": {
+        "enableAudit": "true",
+        "auditLevel": "low",
+        "auditMode": "direct"
+      }
+    },
+    "frameworks": {
+      "net8.0": {
+        "targetAlias": "net8.0",
+        "imports": [
+          "net461",
+          "net462",
+          "net47",
+          "net471",
+          "net472",
+          "net48",
+          "net481"
+        ],
+        "assetTargetFallback": true,
+        "warn": true,
+        "frameworkReferences": {
+          "Microsoft.NETCore.App": {
+            "privateAssets": "all"
+          }
+        },
+        "runtimeIdentifierGraphPath": "/usr/share/dotnet/sdk/8.0.428/PortableRuntimeIdentifierGraph.json"
+      }
+    }
+  }
+}

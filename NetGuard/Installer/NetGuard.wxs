@@ -1,0 +1,12 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="NetGuard SOC" Manufacturer="NetGuard Security" Version="1.0.0" UpgradeCode="B2F9A3D4-7C1E-4A9E-9A4B-102938475601">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of NetGuard is already installed." />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="NetGuard">
+        <Component Id="NetGuardMainExe" Guid="*">
+          <File Source="$(var.PublishDir)\NetGuard.exe" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+  </Package>
+</Wix>

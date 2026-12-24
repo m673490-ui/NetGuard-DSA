@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <LangVersion>12.0</LangVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SharpPcap" Version="6.3.1" />
+    <PackageReference Include="PacketDotNet" Version="1.4.8" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\NetGuard.Domain\NetGuard.Domain.csproj" />
+    <ProjectReference Include="..\NetGuard.Shared\NetGuard.Shared.csproj" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,17 @@
+/app/applet/NetGuard/NetGuard.PacketCapture/bin/Debug/net8.0/NetGuard.PacketCapture.deps.json
+/app/applet/NetGuard/NetGuard.PacketCapture/bin/Debug/net8.0/NetGuard.PacketCapture.dll
+/app/applet/NetGuard/NetGuard.PacketCapture/bin/Debug/net8.0/NetGuard.PacketCapture.pdb
+/app/applet/NetGuard/NetGuard.PacketCapture/bin/Debug/net8.0/NetGuard.Domain.dll
+/app/applet/NetGuard/NetGuard.PacketCapture/bin/Debug/net8.0/NetGuard.Shared.dll
+/app/applet/NetGuard/NetGuard.PacketCapture/bin/Debug/net8.0/NetGuard.Domain.pdb
+/app/applet/NetGuard/NetGuard.PacketCapture/bin/Debug/net8.0/NetGuard.Shared.pdb
+/app/applet/NetGuard/NetGuard.PacketCapture/obj/Debug/net8.0/NetGuard.PacketCapture.csproj.AssemblyReference.cache
+/app/applet/NetGuard/NetGuard.PacketCapture/obj/Debug/net8.0/NetGuard.PacketCapture.GeneratedMSBuildEditorConfig.editorconfig
+/app/applet/NetGuard/NetGuard.PacketCapture/obj/Debug/net8.0/NetGuard.PacketCapture.AssemblyInfoInputs.cache
+/app/applet/NetGuard/NetGuard.PacketCapture/obj/Debug/net8.0/NetGuard.PacketCapture.AssemblyInfo.cs
+/app/applet/NetGuard/NetGuard.PacketCapture/obj/Debug/net8.0/NetGuard.PacketCapture.csproj.CoreCompileInputs.cache
+/app/applet/NetGuard/NetGuard.PacketCapture/obj/Debug/net8.0/NetGuard.73D9E66F.Up2Date
+/app/applet/NetGuard/NetGuard.PacketCapture/obj/Debug/net8.0/NetGuard.PacketCapture.dll
+/app/applet/NetGuard/NetGuard.PacketCapture/obj/Debug/net8.0/refint/NetGuard.PacketCapture.dll
+/app/applet/NetGuard/NetGuard.PacketCapture/obj/Debug/net8.0/NetGuard.PacketCapture.pdb
+/app/applet/NetGuard/NetGuard.PacketCapture/obj/Debug/net8.0/ref/NetGuard.PacketCapture.dll

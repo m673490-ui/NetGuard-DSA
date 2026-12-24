@@ -1,0 +1,39 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v8.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v8.0": {
+      "NetGuard.Reporting/1.0.0": {
+        "dependencies": {
+          "NetGuard.Domain": "1.0.0"
+        },
+        "runtime": {
+          "NetGuard.Reporting.dll": {}
+        }
+      },
+      "NetGuard.Domain/1.0.0": {
+        "runtime": {
+          "NetGuard.Domain.dll": {
+            "assemblyVersion": "1.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      }
+    }
+  },
+  "libraries": {
+    "NetGuard.Reporting/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "NetGuard.Domain/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}

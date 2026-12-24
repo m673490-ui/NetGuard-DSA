@@ -1,0 +1,73 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v8.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v8.0": {
+      "NetGuard.Analytics/1.0.0": {
+        "dependencies": {
+          "NetGuard.DSA": "1.0.0",
+          "NetGuard.Domain": "1.0.0",
+          "NetGuard.Shared": "1.0.0"
+        },
+        "runtime": {
+          "NetGuard.Analytics.dll": {}
+        }
+      },
+      "NetGuard.Domain/1.0.0": {
+        "runtime": {
+          "NetGuard.Domain.dll": {
+            "assemblyVersion": "1.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      },
+      "NetGuard.DSA/1.0.0": {
+        "dependencies": {
+          "NetGuard.Domain": "1.0.0"
+        },
+        "runtime": {
+          "NetGuard.DSA.dll": {
+            "assemblyVersion": "1.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      },
+      "NetGuard.Shared/1.0.0": {
+        "dependencies": {
+          "NetGuard.Domain": "1.0.0"
+        },
+        "runtime": {
+          "NetGuard.Shared.dll": {
+            "assemblyVersion": "1.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      }
+    }
+  },
+  "libraries": {
+    "NetGuard.Analytics/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "NetGuard.Domain/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "NetGuard.DSA/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "NetGuard.Shared/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}

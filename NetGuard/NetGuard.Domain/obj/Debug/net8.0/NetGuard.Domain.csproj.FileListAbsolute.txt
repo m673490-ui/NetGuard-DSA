@@ -1,0 +1,11 @@
+/app/applet/NetGuard/NetGuard.Domain/bin/Debug/net8.0/NetGuard.Domain.deps.json
+/app/applet/NetGuard/NetGuard.Domain/bin/Debug/net8.0/NetGuard.Domain.dll
+/app/applet/NetGuard/NetGuard.Domain/bin/Debug/net8.0/NetGuard.Domain.pdb
+/app/applet/NetGuard/NetGuard.Domain/obj/Debug/net8.0/NetGuard.Domain.GeneratedMSBuildEditorConfig.editorconfig
+/app/applet/NetGuard/NetGuard.Domain/obj/Debug/net8.0/NetGuard.Domain.AssemblyInfoInputs.cache
+/app/applet/NetGuard/NetGuard.Domain/obj/Debug/net8.0/NetGuard.Domain.AssemblyInfo.cs
+/app/applet/NetGuard/NetGuard.Domain/obj/Debug/net8.0/NetGuard.Domain.csproj.CoreCompileInputs.cache
+/app/applet/NetGuard/NetGuard.Domain/obj/Debug/net8.0/NetGuard.Domain.dll
+/app/applet/NetGuard/NetGuard.Domain/obj/Debug/net8.0/refint/NetGuard.Domain.dll
+/app/applet/NetGuard/NetGuard.Domain/obj/Debug/net8.0/NetGuard.Domain.pdb
+/app/applet/NetGuard/NetGuard.Domain/obj/Debug/net8.0/ref/NetGuard.Domain.dll

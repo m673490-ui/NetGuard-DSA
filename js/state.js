@@ -1,0 +1,1748 @@
+import { createDefaultRules, createRuleSnapshot, IsolationForestEngine, runDetectionPipeline } from './core/detection.js';
+import { CircularQueue, CustomLinkedList } from './core/dsa.js';
+import { FlowEngine } from './core/flows.js';
+import {
+  buildNetworkIntelligence,
+  createIncidentFromAlert,
+  DEFAULT_IMPORTANCE_WEIGHTS,
+  DEFAULT_SLA_POLICIES,
+  INITIAL_WATCHLIST,
+} from './core/intelligence.js';
+import {
+  assertPermission,
+  authenticateAccount,
+  computeSha256Hex,
+  createAuditEntry,
+  generateSaltHex,
+  hasPermission,
+  hashPasswordPbkdf2,
+  validatePasswordStrength,
+} from './core/security.js';
+import { createSeededBaselineRecords, DEFAULT_SIMULATION_CONFIGS, generateSimulationPacket } from './core/simulator.js';
+import { getFreshGoogleToken, signInWithGooglePopup, signOutGoogle } from './firebaseClient.js';
+
+export function isValidIpOrCidrClient(raw) {
+  const s = String(raw || '').trim();
+  if (!s || s.length > 64) return false;
+  const parts = s.split('/');
+  if (parts.length > 2) return false;
+  const ip = parts[0];
+  const mask = parts[1];
+  const isV4 = /^(\d{1,3}\.){3}\d{1,3}$/.test(ip) && ip.split('.').every((n) => Number(n) >= 0 && Number(n) <= 255);
+  const isV6 = ip.includes(':') && /^[0-9a-fA-F:]+$/.test(ip) && !ip.includes(':::');
+  if (!isV4 && !isV6) return false;
+  if (mask !== undefined) {
+    if (!/^\d{1,3}$/.test(mask)) return false;
+    const m = Number(mask);
+    if (isV4 && (m < 0 || m > 32)) return false;
+    if (isV6 && (m < 0 || m > 128)) return false;
+  }
+  return true;
+}
+
+export function buildClientFirewallCommands(ipOrCidr, direction = 'Inbound') {
+  const ip = String(ipOrCidr || '').trim();
+  if (!isValidIpOrCidrClient(ip)) return { iptables: '', windows: '', pfsense: '' };
+  const dir = direction === 'Outbound' || direction === 'Both' ? direction : 'Inbound';
+  const iptBin = ip.includes(':') ? 'ip6tables' : 'iptables';
+  const safeName = `NetGuard-Block-${ip.replace(/[^a-zA-Z0-9]/g, '-')}`;
+  const ipt = [];
+  if (dir === 'Inbound' || dir === 'Both') ipt.push(`sudo ${iptBin} -A INPUT -s ${ip} -j DROP`);
+  if (dir === 'Outbound' || dir === 'Both') ipt.push(`sudo ${iptBin} -A OUTPUT -d ${ip} -j DROP`);
+  const win = [];
+  if (dir === 'Inbound' || dir === 'Both') {
+    win.push(`New-NetFirewallRule -DisplayName "${safeName}-In" -Direction Inbound -Action Block -RemoteAddress ${ip}`);
+  }
+  if (dir === 'Outbound' || dir === 'Both') {
+    win.push(`New-NetFirewallRule -DisplayName "${safeName}-Out" -Direction Outbound -Action Block -RemoteAddress ${ip}`);
+  }
+  return { iptables: ipt.join('\n'), windows: win.join('\n'), pfsense: `pfctl -t netguard_block -T add ${ip}` };
+}
+
+export const DEFAULT_WIDGETS = [
+  { id: 'packet-rate', title: 'Live Packet Rate', visible: true, span: 2, order: 1 },
+  { id: 'bandwidth', title: 'Bandwidth Utilization (In vs Out)', visible: true, span: 2, order: 2 },
+  { id: 'suspicious-ips', title: 'Suspicious IP Leaderboard', visible: true, span: 1, order: 3 },
+  { id: 'critical-counter', title: 'Alert Severity Breakdown', visible: true, span: 1, order: 4 },
+  { id: 'device-health', title: 'Device Health Overview', visible: true, span: 1, order: 5 },
+  { id: 'protocol-dist', title: 'Protocol Distribution', visible: true, span: 1, order: 6 },
+  { id: 'attack-dist', title: 'Attack-Type Distribution', visible: true, span: 1, order: 7 },
+  { id: 'network-health', title: 'Network Health Score', visible: true, span: 1, order: 8 },
+  { id: 'engine-perf', title: 'Detection Engine Hits', visible: true, span: 1, order: 9 },
+  { id: 'recent-events', title: 'Recent Security Events', visible: true, span: 2, order: 10 },
+  { id: 'top-ips', title: 'Top Source & Destination IPs', visible: true, span: 1, order: 11 },
+  { id: 'system-mem', title: 'Pipeline Queue & Runtime Telemetry', visible: true, span: 1, order: 12 },
+];
+
+export const PRESET_VISIBILITY = {
+  'SOC Overview': DEFAULT_WIDGETS.map((w) => w.id),
+  'Threat Intelligence': ['suspicious-ips', 'critical-counter', 'attack-dist', 'engine-perf', 'recent-events', 'top-ips'],
+  'Network Operations': ['packet-rate', 'bandwidth', 'device-health', 'protocol-dist', 'network-health', 'top-ips', 'system-mem'],
+  'Analytics & ML': ['packet-rate', 'protocol-dist', 'attack-dist', 'engine-perf', 'network-health', 'system-mem'],
+  'Custom Dashboard': DEFAULT_WIDGETS.map((w) => w.id),
+};
+
+const STORAGE_KEYS = {
+  theme: 'netguard_theme_v1',
+  accent: 'netguard_accent_v1',
+  rememberedUser: 'netguard_last_user_v1',
+  watchlist: 'netguard_watchlist_v1',
+  retention: 'netguard_retention_v1',
+  widgets: 'netguard_widgets_v1',
+};
+
+function readJson(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeJson(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {}
+}
+
+class NetGuardStore {
+  constructor() {
+    this.listeners = new Set();
+
+    // Engines
+    this.packetQueue = new CircularQueue(4000);
+    this.flowEngine = new FlowEngine();
+    this.auditList = new CustomLinkedList(500);
+    this.ifEngine = new IsolationForestEngine();
+    this.baselineCounts = [5, 6, 7, 5, 6, 7, 6, 5];
+
+    const seed = createSeededBaselineRecords();
+    for (const r of seed) {
+      this.packetQueue.enqueue(r);
+      this.flowEngine.ingest(r);
+    }
+    this.auditList.prepend(
+      createAuditEntry('system', 'System', 'Ingestion', 'SeededBaselineLoaded', 'Loaded 36 deterministic dual-stack baseline packets.')
+    );
+
+    // State
+    this.activePage = 'dashboard';
+    this.theme = 'dark';
+    try {
+      this.theme = localStorage.getItem(STORAGE_KEYS.theme) === 'light' ? 'light' : 'dark';
+    } catch {}
+    this.accentColor = 'sky';
+    try {
+      const saved = localStorage.getItem(STORAGE_KEYS.accent);
+      if (saved === 'cyan' || saved === 'indigo' || saved === 'emerald') this.accentColor = saved;
+    } catch {}
+
+    this.sidebarCollapsed = false;
+    this.mobileMenuOpen = false;
+    this.notifOpen = false;
+
+    this.accounts = [];
+    this.authActivity = [];
+    this.activeSessions = [];
+    this.blockedIps = [];
+    this.persistedAlerts = [];
+    this.alertCommentsByKey = {};
+    this.sseStatus = 'off';
+    this.liveToast = null;
+    this._sseSource = null;
+    this._toastTimer = null;
+    this.savedCaptures = [];
+    this.captureSaveNotice = null;
+    this._activeDbSessionId = null;
+    this._pendingDbPackets = [];
+    this._flushBusy = false;
+    this.sessionToken = null; // Held strictly in memory — never written to localStorage
+    this.authModeSource = null; // 'sql' | 'google' | 'sandbox'
+    this.dbNeedsInitialAdmin = false;
+    this.dbBootstrapLoaded = false;
+    this.currentUser = null;
+
+    this.records = this.packetQueue.toArray();
+    this.flows = this.flowEngine.getAllFlows();
+    this.auditLogs = this.auditList.toArray();
+
+    this.ruleProfile = 'Balanced';
+    this.rules = createDefaultRules('Balanced');
+    this.ruleHistory = [];
+    this.zScoreConfig = { enabled: true, sensitivityThreshold: 2.5, minSamples: 4, windowSize: 10 };
+    this.ifConfig = this.ifEngine.getConfig();
+    this.ifEvaluation = this.ifEngine.lastEvaluation;
+    this.lastZScoreResult = {
+      observed: 6, mean: 6, stdDev: 1.2, zScore: 0, sampleCount: 6,
+      isAnomaly: false, status: 'Computed',
+      explanation: 'Baseline traffic steady within expected envelope.',
+    };
+
+    const savedWatchlist = readJson(STORAGE_KEYS.watchlist, null);
+    this.watchlist = Array.isArray(savedWatchlist) ? savedWatchlist : [...INITIAL_WATCHLIST];
+    this.alerts = [];
+    this.selectedAlertId = null;
+    this.incidents = [];
+    this.notifications = [];
+    this.csvHistory = [];
+
+    this.importanceWeights = { ...DEFAULT_IMPORTANCE_WEIGHTS };
+    this.deviceOverrides = new Map();
+
+    this.retentionPolicy = readJson(STORAGE_KEYS.retention, {
+      trafficDays: 30, alertsDays: 180, auditLogsDays: 365,
+      simulationDays: 90, detectionHistoryDays: 180, backupsDays: 30,
+    });
+
+    this.dashboardPreset = 'SOC Overview';
+    const savedWidgets = readJson(STORAGE_KEYS.widgets, null);
+    this.widgets = Array.isArray(savedWidgets) ? savedWidgets : DEFAULT_WIDGETS.map((w) => ({ ...w }));
+    this.refreshIntervalSec = 2;
+
+    // Simulator
+    this.simConfig = { ...DEFAULT_SIMULATION_CONFIGS['SYN Flood'] };
+    this.simState = 'idle';
+    this.simProgress = { emitted: 0, total: 0 };
+    this._simTimer = null;
+    this._simRuntime = null;
+
+    let lastUsername = '';
+    try {
+      lastUsername = localStorage.getItem(STORAGE_KEYS.rememberedUser) || '';
+    } catch {}
+
+    // Local UI state persisted across re-renders
+    this.ui = {
+      loginMode: 'login',
+      loginError: null,
+      loginNotice: null,
+      loginLoading: false,
+      loginGoogleLoading: false,
+      loginShowPw: false,
+      loginShowConfirmPw: false,
+      loginCapsLock: false,
+      loginRemember: Boolean(lastUsername),
+      loginUsername: lastUsername,
+      loginDisplayName: '',
+      loginEmail: '',
+      loginPassword: '',
+      loginConfirmPassword: '',
+      dashPaused: false,
+      dashCustomizeOpen: false,
+      liveStreamMode: 'Standard',
+      liveSearch: '',
+      liveProtocol: 'ALL',
+      liveIpVer: 'ALL',
+      liveWatchlistOnly: false,
+      livePaused: false,
+      liveExpandedId: null,
+      commandPaletteOpen: false,
+      commandQuery: '',
+      shortcutsOpen: false,
+      threatTab: 'rules',
+      dsaBenchmarks: null,
+      alertsTab: 'alerts',
+      alertsSearch: '',
+      alertsSev: 'ALL',
+      alertsStatus: 'ALL',
+      selectedIncId: null,
+      topoSelectedNode: '',
+      topoSource: '',
+      topoTarget: '',
+      topoTraversal: 'BFS',
+      devSearch: '',
+      devSelectedIp: '',
+      auditCatFilter: 'ALL',
+      backupMessage: null,
+      csvValidation: null,
+      csvFileName: 'sample_traffic.csv',
+      csvRawText: null,
+      csvMapping: null,
+      fwExportTab: 'iptables',
+      fwDraftIp: '',
+      fwDraftDir: 'Inbound',
+      fwDraftSev: 'High',
+      fwDraftReason: '',
+      fwNotice: null,
+      fwError: null,
+      sessionNotice: null,
+    };
+
+    this._recomputeIntelligence();
+    this._syncThemeAttrs();
+  }
+
+  get needsInitialAdmin() {
+    return this.dbBootstrapLoaded ? this.dbNeedsInitialAdmin : false;
+  }
+
+  get packetQueueStats() {
+    return {
+      size: this.packetQueue.size,
+      capacity: this.packetQueue.capacity,
+      overwritten: this.packetQueue.totalOverwritten,
+    };
+  }
+
+  subscribe(fn) {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  notify() {
+    for (const fn of this.listeners) fn();
+  }
+
+  _syncThemeAttrs() {
+    const root = document.documentElement;
+    root.classList.toggle('dark', this.theme === 'dark');
+    root.setAttribute('data-accent', this.accentColor);
+    try {
+      localStorage.setItem(STORAGE_KEYS.theme, this.theme);
+      localStorage.setItem(STORAGE_KEYS.accent, this.accentColor);
+    } catch {}
+  }
+
+  _recomputeIntelligence() {
+    const intel = buildNetworkIntelligence(
+      this.records,
+      this.flows,
+      this.alerts,
+      this.importanceWeights,
+      this.deviceOverrides
+    );
+    this.devices = intel.devices;
+    this.topologyGraph = intel.graph;
+    this.networkHealth = intel.health;
+  }
+
+  _appendAudit(actor, role, category, action, details) {
+    this.auditList.prepend(createAuditEntry(actor, role, category, action, details));
+    this.auditLogs = this.auditList.toArray();
+  }
+
+  can(action) {
+    return this.currentUser ? hasPermission(this.currentUser.role, action) : false;
+  }
+
+  setActivePage(page) {
+    this.activePage = page;
+    this.mobileMenuOpen = false;
+    this.notifOpen = false;
+    this.notify();
+  }
+
+  toggleTheme() {
+    this.theme = this.theme === 'dark' ? 'light' : 'dark';
+    this._syncThemeAttrs();
+    this.notify();
+  }
+
+  setAccentColor(accent) {
+    this.accentColor = accent;
+    this._syncThemeAttrs();
+    this.notify();
+  }
+
+  setSidebarCollapsed(v) {
+    this.sidebarCollapsed = Boolean(v);
+    this.notify();
+  }
+
+  setMobileMenuOpen(v) {
+    this.mobileMenuOpen = Boolean(v);
+    this.notify();
+  }
+
+  setNotifOpen(v) {
+    this.notifOpen = Boolean(v);
+    if (this.notifOpen && this.currentUser?.role === 'Admin' && this.authModeSource !== 'sandbox') {
+      void this.loadAdminUsers();
+    }
+    this.notify();
+  }
+
+  markAllNotificationsRead() {
+    this.notifications = this.notifications.map((n) => ({ ...n, read: true }));
+    this.notify();
+  }
+
+  // Database-backed Authentication helpers (Cloud SQL PostgreSQL + Firebase Google Auth)
+  async _getAuthHeaders() {
+    const headers = { 'Content-Type': 'application/json' };
+    if (this.authModeSource === 'sql' && this.sessionToken) {
+      headers.Authorization = `Bearer ${this.sessionToken}`;
+    } else if (this.authModeSource === 'google') {
+      const token = await getFreshGoogleToken();
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+    return headers;
+  }
+
+  async checkBootstrapStatus() {
+    try {
+      const res = await fetch('/api/auth/bootstrap-status');
+      if (!res.ok) return;
+      const data = await res.json();
+      this.dbNeedsInitialAdmin = Boolean(data.needsInitialAdmin);
+      this.dbBootstrapLoaded = true;
+      if (this.dbNeedsInitialAdmin && !this.currentUser) {
+        this.ui.loginMode = 'setup';
+      } else if (!this.dbNeedsInitialAdmin && this.ui.loginMode === 'setup') {
+        this.ui.loginMode = 'login';
+      }
+      this.notify();
+    } catch {
+      // Leave default sign-in UI accessible if offline
+    }
+  }
+
+  async _postAuthHydration() {
+    if (!this.currentUser || this.authModeSource === 'sandbox') return;
+    await Promise.all([
+      this.loadAuthActivity(),
+      this.loadSavedCaptures(),
+      this.loadBlockedIps(),
+      this.loadPersistedAlerts(),
+      this.loadActiveSessions(),
+      this.currentUser.role === 'Admin' ? this.loadAdminUsers() : Promise.resolve(),
+    ]);
+    this._startAdminPoll();
+    void this._connectSse();
+  }
+
+  _showLiveToast(message) {
+    this.liveToast = message;
+    if (this._toastTimer) window.clearTimeout(this._toastTimer);
+    this._toastTimer = window.setTimeout(() => {
+      this.liveToast = null;
+      this.notify();
+    }, 5200);
+    this.notify();
+  }
+
+  async _connectSse() {
+    this._disconnectSse();
+    if (!this.currentUser || this.authModeSource === 'sandbox' || typeof window.EventSource !== 'function') return;
+    let token = '';
+    if (this.authModeSource === 'sql' && this.sessionToken) {
+      token = this.sessionToken;
+    } else if (this.authModeSource === 'google') {
+      token = (await getFreshGoogleToken()) || '';
+    }
+    if (!token) return;
+
+    try {
+      const es = new window.EventSource(`/api/events?token=${encodeURIComponent(token)}`);
+      this._sseSource = es;
+      es.addEventListener('ready', () => {
+        this.sseStatus = 'live';
+        this.notify();
+      });
+      es.addEventListener('pending_users_changed', (ev) => {
+        try {
+          const data = JSON.parse(ev.data || '{}');
+          if (this.currentUser?.role === 'Admin') {
+            void this.loadAdminUsers();
+            if (data.action === 'registered' && data.username) {
+              this._showLiveToast(`New access request from ${data.username}`);
+            }
+          }
+        } catch {}
+      });
+      es.addEventListener('alert_updated', (ev) => {
+        try {
+          const data = JSON.parse(ev.data || '{}');
+          void this.loadPersistedAlerts();
+          if (data.alertKey && data.status) {
+            this.alerts = this.alerts.map((a) =>
+              a.id === data.alertKey ? { ...a, status: data.status, assignee: data.assignee ?? a.assignee } : a
+            );
+            this._showLiveToast(`Alert ${data.alertKey} marked ${data.status}`);
+          }
+        } catch {}
+      });
+      es.addEventListener('alert_comment', (ev) => {
+        try {
+          const data = JSON.parse(ev.data || '{}');
+          if (data.alertKey) {
+            void this.loadAlertComments(data.alertKey);
+            void this.loadPersistedAlerts();
+            this._showLiveToast(`New note on ${data.alertKey} by ${data.author || 'user'}`);
+          }
+        } catch {}
+      });
+      es.addEventListener('alerts_synced', () => {
+        void this.loadPersistedAlerts();
+      });
+      es.addEventListener('firewall_updated', (ev) => {
+        try {
+          const data = JSON.parse(ev.data || '{}');
+          void this.loadBlockedIps();
+          if (data.ipOrCidr) {
+            this._showLiveToast(`Firewall rule ${data.action || 'updated'}: ${data.ipOrCidr}`);
+          }
+        } catch {}
+      });
+      es.addEventListener('capture_saved', (ev) => {
+        try {
+          const data = JSON.parse(ev.data || '{}');
+          void this.loadSavedCaptures();
+          if (data.scenarioName) {
+            this._showLiveToast(`Capture saved: ${data.scenarioName}`);
+          }
+        } catch {}
+      });
+      es.addEventListener('session_revoked', async () => {
+        if (this.authModeSource === 'sql' && this.sessionToken) {
+          try {
+            const headers = await this._getAuthHeaders();
+            const check = await fetch('/api/auth/me', { headers });
+            if (check.status === 401) {
+              await this.logout();
+              this.ui.loginError = 'Your active session was revoked by a user or administrator.';
+              this.notify();
+              return;
+            }
+          } catch {}
+        }
+        void this.loadActiveSessions();
+      });
+      es.onerror = () => {
+        this.sseStatus = 'off';
+        this.notify();
+      };
+    } catch {
+      this.sseStatus = 'off';
+    }
+  }
+
+  _disconnectSse() {
+    if (this._sseSource) {
+      try { this._sseSource.close(); } catch {}
+      this._sseSource = null;
+    }
+    this.sseStatus = 'off';
+  }
+
+  _startAdminPoll() {
+    this._stopAdminPoll();
+    if (!this.currentUser || this.currentUser.role !== 'Admin' || this.authModeSource === 'sandbox') return;
+    this._adminPollTimer = window.setInterval(() => {
+      if (this.currentUser?.role === 'Admin' && this.authModeSource !== 'sandbox') {
+        void this.loadAdminUsers();
+      }
+    }, 30000);
+  }
+
+  _stopAdminPoll() {
+    if (this._adminPollTimer) {
+      window.clearInterval(this._adminPollTimer);
+      this._adminPollTimer = null;
+    }
+  }
+
+  async signInWithGoogleSql() {
+    try {
+      const { idToken } = await signInWithGooglePopup();
+      const res = await fetch('/api/auth/google', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+      });
+      const data = await res.json();
+      if (!res.ok || !data.user) {
+        return { ok: false, error: data.error || 'Could not sign in with Google.' };
+      }
+      this.currentUser = data.user;
+      this.sessionToken = null;
+      this.authModeSource = 'google';
+      this.dbNeedsInitialAdmin = false;
+      this.dbBootstrapLoaded = true;
+      this.ui.loginError = null;
+      this.ui.loginNotice = null;
+      this._appendAudit(data.user.username, data.user.role, 'Auth', 'GoogleSignInSucceeded', `Authenticated via Google (${data.user.email}).`);
+      this.notify();
+      void this._postAuthHydration();
+      return { ok: true };
+    } catch (err) {
+      const msg = err?.code === 'auth/popup-closed-by-user'
+        ? 'Google sign-in popup was closed before completing.'
+        : err?.message || 'Google sign-in failed.';
+      return { ok: false, error: msg };
+    }
+  }
+
+  async enterEvaluationSandbox(role = 'Admin') {
+    const salt = generateSaltHex();
+    const secret = generateSaltHex(12);
+    const hash = await hashPasswordPbkdf2(secret, salt);
+    this.currentUser = {
+      id: `sandbox-${role.toLowerCase()}`,
+      username: `sandbox.${role.toLowerCase()}`,
+      displayName: `Sandbox ${role}`,
+      email: `${role.toLowerCase()}@netguard.local`,
+      role,
+      provider: 'sandbox',
+      approved: true,
+      lockedUntil: null,
+      failedAttempts: 0,
+      passwordSalt: salt,
+      passwordHash: hash,
+      createdAt: Date.now(),
+      lastLoginAt: Date.now(),
+    };
+    this.sessionToken = null;
+    this.authModeSource = 'sandbox';
+    this.ui.loginError = null;
+    this.ui.loginNotice = null;
+    // Seed ephemeral sample records for sandbox demo across all 4 features
+    const nowIso = new Date().toISOString();
+    this.activeSessions = [
+      {
+        id: 'sbx-current',
+        userId: this.currentUser.id,
+        username: this.currentUser.username,
+        email: this.currentUser.email,
+        role,
+        deviceLabel: 'Current Browser · Sandbox',
+        isCurrent: true,
+        createdAt: nowIso,
+        expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+      },
+      ...(role === 'Admin'
+        ? [{
+            id: 'sbx-mobile',
+            userId: 'sandbox-analyst',
+            username: 'sandbox.analyst',
+            email: 'analyst@netguard.local',
+            role: 'Analyst',
+            deviceLabel: 'Safari · iPhone (Demo)',
+            isCurrent: false,
+            createdAt: new Date(Date.now() - 18 * 60_000).toISOString(),
+            expiresAt: new Date(Date.now() + 72_000_000).toISOString(),
+          }]
+        : []),
+    ];
+    this.sseStatus = 'live';
+    this._appendAudit(this.currentUser.username, role, 'Auth', 'SandboxSessionStarted', `Entered evaluation sandbox with ${role} role.`);
+    this.notify();
+  }
+
+  async createInitialAdmin(username, displayName, email, password) {
+    return this.registerUser(username, displayName, email, password, true);
+  }
+
+  async login(identifier, password, remember = false) {
+    const cleanId = String(identifier || '').trim();
+    try {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: cleanId, password, remember }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.user || !data.token) {
+        this._appendAudit(cleanId || 'unknown', 'System', 'Auth', 'LoginFailed', data.error || 'Failed login');
+        this.notify();
+        return { ok: false, error: data.error || 'Invalid credentials.' };
+      }
+
+      this.currentUser = data.user;
+      this.sessionToken = data.token;
+      this.authModeSource = 'sql';
+      this.dbNeedsInitialAdmin = false;
+      try {
+        if (remember) localStorage.setItem(STORAGE_KEYS.rememberedUser, cleanId);
+        else localStorage.removeItem(STORAGE_KEYS.rememberedUser);
+      } catch {}
+      this._appendAudit(data.user.username, data.user.role, 'Auth', 'LoginSucceeded', 'Authenticated against Cloud SQL database.');
+      this.notify();
+      void this._postAuthHydration();
+      return { ok: true };
+    } catch {
+      return { ok: false, error: 'Unable to reach authentication server.' };
+    }
+  }
+
+  async registerUser(username, displayName, email, password, autoSignInIfAdmin = false) {
+    try {
+      const res = await fetch('/api/auth/register', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: String(username || '').trim(),
+          displayName: String(displayName || '').trim(),
+          email: String(email || '').trim(),
+          password,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.user) {
+        return { ok: false, error: data.error || 'Registration failed.' };
+      }
+
+      if (data.isInitialAdmin && data.token && autoSignInIfAdmin !== false) {
+        this.currentUser = data.user;
+        this.sessionToken = data.token;
+        this.authModeSource = 'sql';
+        this.dbNeedsInitialAdmin = false;
+        this.dbBootstrapLoaded = true;
+        this._appendAudit(data.user.username, 'Admin', 'Auth', 'InitialAdminCreated', 'Initial administrator saved in SQL database.');
+        this.notify();
+        void this._postAuthHydration();
+        return { ok: true, signedIn: true };
+      }
+
+      this._appendAudit(data.user.username, 'Viewer', 'UserMgmt', 'RegistrationSubmitted', 'Saved in SQL database awaiting Admin approval.');
+      this.notify();
+      return { ok: true, signedIn: false, message: data.message };
+    } catch {
+      return { ok: false, error: 'Unable to reach registration server.' };
+    }
+  }
+
+  async loadAdminUsers() {
+    if (!this.currentUser || this.currentUser.role !== 'Admin' || this.authModeSource === 'sandbox') return;
+    try {
+      const headers = await this._getAuthHeaders();
+      const res = await fetch('/api/users', { headers });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.users)) {
+        this.accounts = data.users;
+        this.notify();
+      }
+    } catch {}
+  }
+
+  async loadAuthActivity() {
+    if (!this.currentUser || this.authModeSource === 'sandbox') return;
+    try {
+      const headers = await this._getAuthHeaders();
+      const res = await fetch('/api/auth/activity', { headers });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.activity)) {
+        this.authActivity = data.activity;
+        this.notify();
+      }
+    } catch {}
+  }
+
+  async logout() {
+    this.stopSimulation();
+    this._stopAdminPoll();
+    this._disconnectSse();
+    if (this.authModeSource === 'sql' && this.sessionToken) {
+      try {
+        const headers = await this._getAuthHeaders();
+        await fetch('/api/auth/logout', { method: 'POST', headers });
+      } catch {}
+    } else if (this.authModeSource === 'google') {
+      try {
+        await signOutGoogle();
+      } catch {}
+    }
+    if (this.currentUser) {
+      this._appendAudit(this.currentUser.username, this.currentUser.role, 'Auth', 'Logout', 'User signed out.');
+    }
+    this.currentUser = null;
+    this.sessionToken = null;
+    this.authModeSource = null;
+    this.accounts = [];
+    this.authActivity = [];
+    this.activeSessions = [];
+    this.blockedIps = [];
+    this.persistedAlerts = [];
+    this.alertCommentsByKey = {};
+    this.liveToast = null;
+    this.savedCaptures = [];
+    this._activeDbSessionId = null;
+    this._pendingDbPackets = [];
+    this.captureSaveNotice = null;
+    this.ui.commandPaletteOpen = false;
+    this.ui.shortcutsOpen = false;
+    this.ui.loginMode = this.needsInitialAdmin ? 'setup' : 'login';
+    this.notify();
+  }
+
+  // ---------- Active Session Manager ----------
+  async loadActiveSessions() {
+    if (!this.currentUser || this.authModeSource === 'sandbox') return;
+    try {
+      const headers = await this._getAuthHeaders();
+      const res = await fetch('/api/sessions', { headers });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.sessions)) {
+        this.activeSessions = data.sessions;
+        this.notify();
+      }
+    } catch {}
+  }
+
+  async revokeActiveSession(sessionId) {
+    if (!this.currentUser) return false;
+    if (this.authModeSource === 'sandbox') {
+      this.activeSessions = this.activeSessions.filter((s) => String(s.id) !== String(sessionId));
+      this.ui.sessionNotice = 'Revoked demo session from sandbox view.';
+      this.notify();
+      return true;
+    }
+    try {
+      const headers = await this._getAuthHeaders();
+      const res = await fetch(`/api/sessions/${sessionId}`, { method: 'DELETE', headers });
+      if (res.ok) {
+        this.ui.sessionNotice = `Session #${sessionId} revoked successfully.`;
+        await this.loadActiveSessions();
+        return true;
+      }
+      const data = await res.json().catch(() => ({}));
+      this.ui.sessionNotice = data.error || 'Could not revoke session.';
+      this.notify();
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  // ---------- Firewall & Blocked IPs ----------
+  async loadBlockedIps() {
+    if (!this.currentUser || this.authModeSource === 'sandbox') return;
+    try {
+      const headers = await this._getAuthHeaders();
+      const res = await fetch('/api/firewall/blocked', { headers });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.rules)) {
+        this.blockedIps = data.rules;
+        this.notify();
+      }
+    } catch {}
+  }
+
+  async blockIp({ ipOrCidr, direction = 'Inbound', severity = 'High', reason = 'Flagged suspicious traffic' }) {
+    const cleanIp = String(ipOrCidr || '').trim();
+    if (!isValidIpOrCidrClient(cleanIp)) {
+      return { ok: false, error: 'Enter a valid IPv4, IPv6, or CIDR address (e.g. 203.0.113.45 or 198.51.100.0/24).' };
+    }
+    if (this.currentUser?.role !== 'Admin' && this.currentUser?.role !== 'Analyst') {
+      return { ok: false, error: 'Analyst or Administrator permission required to modify firewall rules.' };
+    }
+    if (this.authModeSource === 'sandbox') {
+      const entry = {
+        id: `sbx-fw-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+        ipOrCidr: cleanIp,
+        direction,
+        severity,
+        reason: String(reason || 'Flagged suspicious traffic').trim().slice(0, 256),
+        createdBy: this.currentUser.username,
+        active: true,
+        createdAt: new Date().toISOString(),
+        commands: buildClientFirewallCommands(cleanIp, direction),
+      };
+      this.blockedIps = [entry, ...this.blockedIps.filter((r) => r.ipOrCidr !== cleanIp)];
+      this._showLiveToast(`Blocked ${cleanIp} (sandbox)`);
+      return { ok: true, entry };
+    }
+    try {
+      const headers = await this._getAuthHeaders();
+      const res = await fetch('/api/firewall/blocked', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ ipOrCidr: cleanIp, direction, severity, reason }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, error: data.error || 'Unable to block IP.' };
+      await this.loadBlockedIps();
+      return { ok: true, entry: data.entry };
+    } catch {
+      return { ok: false, error: 'Network error while blocking IP.' };
+    }
+  }
+
+  async toggleBlockIp(id, active) {
+    if (this.currentUser?.role !== 'Admin' && this.currentUser?.role !== 'Analyst') return;
+    if (this.authModeSource === 'sandbox') {
+      this.blockedIps = this.blockedIps.map((r) => (String(r.id) === String(id) ? { ...r, active: Boolean(active) } : r));
+      this.notify();
+      return;
+    }
+    try {
+      const headers = await this._getAuthHeaders();
+      const res = await fetch(`/api/firewall/blocked/${id}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ active: Boolean(active) }),
+      });
+      if (res.ok) await this.loadBlockedIps();
+    } catch {}
+  }
+
+  async removeBlockedIp(id) {
+    if (this.currentUser?.role !== 'Admin' && this.currentUser?.role !== 'Analyst') return;
+    if (this.authModeSource === 'sandbox') {
+      this.blockedIps = this.blockedIps.filter((r) => String(r.id) !== String(id));
+      this.notify();
+      return;
+    }
+    try {
+      const headers = await this._getAuthHeaders();
+      const res = await fetch(`/api/firewall/blocked/${id}`, { method: 'DELETE', headers });
+      if (res.ok) await this.loadBlockedIps();
+    } catch {}
+  }
+
+  // ---------- Persistent Alert Triage & Shared Comments ----------
+  async loadPersistedAlerts() {
+    if (!this.currentUser || this.authModeSource === 'sandbox') return;
+    try {
+      const headers = await this._getAuthHeaders();
+      const res = await fetch('/api/alerts/persisted?limit=100', { headers });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.alerts)) {
+        this.persistedAlerts = data.alerts;
+        const map = new Map(data.alerts.map((a) => [a.alertKey, a]));
+        this.alerts = this.alerts.map((a) => {
+          const hit = map.get(a.id);
+          return hit ? { ...a, status: hit.status, assignee: hit.assignee ?? a.assignee } : a;
+        });
+        this.notify();
+      }
+    } catch {}
+  }
+
+  async saveAlertTriage(alertId, { status, assignee }) {
+    if (this.currentUser?.role !== 'Admin' && this.currentUser?.role !== 'Analyst') return;
+    const target = this.alerts.find((a) => a.id === alertId);
+    if (target) {
+      this.alerts = this.alerts.map((a) =>
+        a.id === alertId
+          ? { ...a, status: status ?? a.status, assignee: assignee !== undefined ? assignee : a.assignee }
+          : a
+      );
+      this._recomputeIntelligence();
+      this.notify();
+    }
+    if (this.authModeSource === 'sandbox') return;
+    try {
+      const headers = await this._getAuthHeaders();
+      await fetch(`/api/alerts/${encodeURIComponent(alertId)}/triage`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({
+          status,
+          assignee,
+          meta: target
+            ? {
+                severity: target.severity,
+                scenario: target.scenario,
+                sourceIp: target.sourceIp,
+                destinationIp: target.destinationIp,
+                engines: Array.isArray(target.engines) ? target.engines.join(', ') : String(target.engines || ''),
+                confidence: target.priorityScore || 0,
+              }
+            : undefined,
+        }),
+      });
+      await this.loadPersistedAlerts();
+    } catch {}
+  }
+
+  async loadAlertComments(alertKey) {
+    if (!alertKey || !this.currentUser || this.authModeSource === 'sandbox') return;
+    try {
+      const headers = await this._getAuthHeaders();
+      const res = await fetch(`/api/alerts/${encodeURIComponent(alertKey)}/comments`, { headers });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.comments)) {
+        this.alertCommentsByKey = { ...this.alertCommentsByKey, [alertKey]: data.comments };
+        this.notify();
+      }
+    } catch {}
+  }
+
+  async postAlertComment(alertKey, body) {
+    const clean = String(body || '').trim();
+    if (!alertKey || !clean || !this.currentUser) return { ok: false, error: 'Comment text is required.' };
+    if (this.authModeSource === 'sandbox') {
+      const entry = {
+        id: `sbx-cmt-${Date.now()}`,
+        alertKey,
+        author: this.currentUser.username,
+        authorRole: this.currentUser.role,
+        body: clean,
+        createdAt: new Date().toISOString(),
+      };
+      const existing = this.alertCommentsByKey[alertKey] || [];
+      this.alertCommentsByKey = { ...this.alertCommentsByKey, [alertKey]: [entry, ...existing] };
+      this._showLiveToast(`Observation posted on ${alertKey}`);
+      return { ok: true, comment: entry };
+    }
+    try {
+      const headers = await this._getAuthHeaders();
+      const res = await fetch(`/api/alerts/${encodeURIComponent(alertKey)}/comments`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ body: clean }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) return { ok: false, error: data.error || 'Could not post comment.' };
+      await this.loadAlertComments(alertKey);
+      return { ok: true, comment: data.comment };
+    } catch {
+      return { ok: false, error: 'Network error while posting comment.' };
+    }
+  }
+
+  // Cloud SQL Capture & Simulation Persistence
+  async loadSavedCaptures() {
+    if (!this.currentUser || this.authModeSource === 'sandbox') return;
+    try {
+      const headers = await this._getAuthHeaders();
+      const res = await fetch('/api/captures/sessions?limit=40', { headers });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data.sessions)) {
+        this.savedCaptures = data.sessions;
+        this.notify();
+      }
+    } catch {}
+  }
+
+  async _startDbCaptureSession(meta) {
+    if (!this.currentUser || this.authModeSource === 'sandbox') return null;
+    try {
+      const headers = await this._getAuthHeaders();
+      const res = await fetch('/api/captures/sessions', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(meta),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data.session?.id ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  async _flushPendingDbPackets(forceAll = false) {
+    if (!this._activeDbSessionId) return;
+    if (this._flushPromise) {
+      if (!forceAll) return;
+      await this._flushPromise;
+    }
+    if (this._pendingDbPackets.length === 0) return;
+    if (!forceAll && this._pendingDbPackets.length < 12) return;
+
+    const run = async () => {
+      try {
+        const headers = await this._getAuthHeaders();
+        while (this._activeDbSessionId && this._pendingDbPackets.length > 0) {
+          const batch = this._pendingDbPackets.splice(0, 150);
+          await fetch('/api/captures/records', {
+            method: 'POST',
+            headers,
+            body: JSON.stringify({ sessionId: this._activeDbSessionId, records: batch }),
+          });
+          if (!forceAll) break;
+        }
+      } catch {}
+    };
+
+    this._flushPromise = run();
+    try {
+      await this._flushPromise;
+    } finally {
+      this._flushPromise = null;
+    }
+  }
+
+  async _finalizeDbCaptureSession(status = 'Completed') {
+    if (this._startSessionPromise) {
+      await this._startSessionPromise;
+    }
+    const sid = this._activeDbSessionId;
+    if (!sid) return;
+    await this._flushPendingDbPackets(true);
+    try {
+      const headers = await this._getAuthHeaders();
+      await fetch(`/api/captures/sessions/${sid}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ status, alertCount: this.alerts.length }),
+      });
+      if (this.alerts.length > 0) {
+        await fetch('/api/alerts/sync', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ sessionId: sid, alerts: this.alerts.slice(0, 50) }),
+        });
+      }
+      this.captureSaveNotice = `Saved session #${sid} (${status.toLowerCase()}) to database.`;
+    } catch {} finally {
+      this._activeDbSessionId = null;
+      this._pendingDbPackets = [];
+      await this.loadSavedCaptures();
+    }
+  }
+
+  async saveSnapshotToDatabase(sourceType = 'LiveCapture', label = 'Manual Stream Snapshot', recordsToSave = null) {
+    if (!this.currentUser || this.authModeSource === 'sandbox') {
+      return { ok: false, error: 'Sign in with a Google or SQL account to persist captures to the database.' };
+    }
+    const list = Array.isArray(recordsToSave) ? recordsToSave : this.records.slice(-150);
+    if (list.length === 0) {
+      return { ok: false, error: 'No packet records available to save.' };
+    }
+    const sid = await this._startDbCaptureSession({
+      sourceType,
+      scenarioName: label,
+      notes: `Saved ${list.length} records from ${sourceType}.`,
+    });
+    if (!sid) {
+      return { ok: false, error: 'Unable to create database capture session.' };
+    }
+    try {
+      const headers = await this._getAuthHeaders();
+      for (let i = 0; i < list.length; i += 150) {
+        await fetch('/api/captures/records', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ sessionId: sid, records: list.slice(i, i + 150) }),
+        });
+      }
+      await fetch(`/api/captures/sessions/${sid}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ status: 'Completed', alertCount: this.alerts.length }),
+      });
+      if (this.alerts.length > 0) {
+        await fetch('/api/alerts/sync', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ sessionId: sid, alerts: this.alerts.slice(0, 50) }),
+        });
+      }
+      this.captureSaveNotice = `Saved ${list.length} packets in session #${sid}.`;
+      this._appendAudit(this.currentUser.username, this.currentUser.role, 'Ingestion', 'CaptureSavedToSql', `Stored ${list.length} packets (${label}) in session #${sid}.`);
+      await this.loadSavedCaptures();
+      return { ok: true, sessionId: sid, count: list.length };
+    } catch {
+      return { ok: false, error: 'Failed while saving packets to database.' };
+    }
+  }
+
+  async fetchCaptureRecords(sessionId) {
+    if (!this.currentUser || this.authModeSource === 'sandbox') return [];
+    try {
+      const headers = await this._getAuthHeaders();
+      const res = await fetch(`/api/captures/sessions/${sessionId}/records?limit=1000`, { headers });
+      if (!res.ok) return [];
+      const data = await res.json();
+      return Array.isArray(data.records) ? data.records : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async replayCaptureSession(sessionId) {
+    const records = await this.fetchCaptureRecords(sessionId);
+    if (records.length === 0) return { ok: false, error: 'No stored packets found for this session.' };
+    this.ingestRecords(records, `SQLReplay:#${sessionId}`);
+    this.captureSaveNotice = `Loaded ${records.length} stored packets from session #${sessionId}.`;
+    this.notify();
+    return { ok: true, count: records.length };
+  }
+
+  async deleteCaptureSessionById(sessionId) {
+    if (!this.currentUser || this.authModeSource === 'sandbox') return false;
+    try {
+      const headers = await this._getAuthHeaders();
+      const res = await fetch(`/api/captures/sessions/${sessionId}`, { method: 'DELETE', headers });
+      if (res.ok) {
+        this._appendAudit(this.currentUser.username, this.currentUser.role, 'Ingestion', 'CaptureDeleted', `Deleted saved capture session #${sessionId}.`);
+        await this.loadSavedCaptures();
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  async approveUser(userId, role) {
+    if (!this.currentUser) return;
+    assertPermission(this.currentUser.role, 'manage_users');
+    if (this.authModeSource === 'sandbox') return;
+    const headers = await this._getAuthHeaders();
+    const res = await fetch(`/api/users/${userId}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ approved: true, role }),
+    });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      const name = data.user?.username || `#${userId}`;
+      this.ui.userActionNotice = `Approved ${name} as ${role}. They can now sign in.`;
+      this._appendAudit(this.currentUser.username, this.currentUser.role, 'UserMgmt', 'UserApproved', `Approved ${name} as ${role}.`);
+      await this.loadAdminUsers();
+    } else {
+      const data = await res.json().catch(() => ({}));
+      this.ui.userActionNotice = data.error || 'Could not approve user request.';
+      this.notify();
+    }
+  }
+
+  async rejectUser(userId, username) {
+    if (!this.currentUser) return;
+    assertPermission(this.currentUser.role, 'manage_users');
+    if (this.authModeSource === 'sandbox') return;
+    const headers = await this._getAuthHeaders();
+    const res = await fetch(`/api/users/${userId}`, {
+      method: 'DELETE',
+      headers,
+    });
+    if (res.ok) {
+      const name = username || `#${userId}`;
+      this.ui.userActionNotice = `Declined and removed pending request for ${name}.`;
+      this._appendAudit(this.currentUser.username, this.currentUser.role, 'UserMgmt', 'UserRejected', `Declined pending request for ${name}.`);
+      await this.loadAdminUsers();
+    } else {
+      const data = await res.json().catch(() => ({}));
+      this.ui.userActionNotice = data.error || 'Could not decline request.';
+      this.notify();
+    }
+  }
+
+  async unlockUser(userId) {
+    if (!this.currentUser) return;
+    assertPermission(this.currentUser.role, 'manage_users');
+    if (this.authModeSource === 'sandbox') return;
+    const headers = await this._getAuthHeaders();
+    const res = await fetch(`/api/users/${userId}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ unlock: true }),
+    });
+    if (res.ok) {
+      this.ui.userActionNotice = `Unlocked account #${userId}.`;
+      this._appendAudit(this.currentUser.username, this.currentUser.role, 'UserMgmt', 'UserUnlocked', `Unlocked user #${userId}.`);
+      await this.loadAdminUsers();
+    }
+  }
+
+  async changeUserRole(userId, role) {
+    if (!this.currentUser) return;
+    assertPermission(this.currentUser.role, 'manage_users');
+    if (this.authModeSource === 'sandbox') return;
+    const headers = await this._getAuthHeaders();
+    const res = await fetch(`/api/users/${userId}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ role }),
+    });
+    if (res.ok) {
+      const data = await res.json().catch(() => ({}));
+      const name = data.user?.username || `#${userId}`;
+      this.ui.userActionNotice = `Updated ${name} role to ${role}.`;
+      this._appendAudit(this.currentUser.username, this.currentUser.role, 'UserMgmt', 'RoleChanged', `Changed ${name} role to ${role}.`);
+      await this.loadAdminUsers();
+    }
+  }
+
+  // Ingestion & Detection
+  ingestRecords(newRecords, sourceLabel) {
+    if (!newRecords || newRecords.length === 0) return;
+    for (const r of newRecords) {
+      this.packetQueue.enqueue(r);
+      this.flowEngine.ingest(r);
+    }
+    this.flowEngine.refreshStates(Date.now());
+    this.records = this.packetQueue.toArray();
+    this.flows = this.flowEngine.getAllFlows();
+
+    const suspiciousSet = new Set(
+      this.watchlist
+        .filter((w) => w.classification === 'Suspicious' || w.classification === 'Malicious')
+        .map((w) => w.ip)
+    );
+    const result = runDetectionPipeline(
+      this.records.slice(-120),
+      this.rules,
+      this.zScoreConfig,
+      this.baselineCounts,
+      this.ifEngine,
+      suspiciousSet,
+      this.alerts
+    );
+    this.lastZScoreResult = result.zScoreResult;
+    if (!result.zScoreResult.isAnomaly && newRecords.length <= 12) {
+      this.baselineCounts = [...this.baselineCounts.slice(-15), Math.max(3, newRecords.length)];
+    }
+
+    const prevIds = new Set(this.alerts.map((a) => a.id));
+    const enriched = result.alerts.map((a) => ({
+      ...a,
+      relatedFlowKeys: this.flows
+        .filter((f) => f.initiatorIp === a.sourceIp || f.responderIp === a.sourceIp)
+        .slice(0, 6)
+        .map((f) => f.key),
+    }));
+
+    const newCritHigh = enriched.filter((a) => !prevIds.has(a.id) && (a.severity === 'Critical' || a.severity === 'High'));
+    if (newCritHigh.length > 0) {
+      this.notifications = [
+        ...newCritHigh.map((a) => ({
+          id: `notif-${a.id}-${Date.now()}`,
+          timestamp: Date.now(),
+          severity: a.severity,
+          title: `${a.severity} Alert: ${a.scenario}`,
+          message: `${a.sourceIp} -> ${a.destinationIp} (${a.engines.join(', ')})`,
+          read: false,
+          alertId: a.id,
+        })),
+        ...this.notifications.slice(0, 40),
+      ];
+    }
+
+    this.alerts = enriched;
+    if (sourceLabel !== 'SimulatorStream') {
+      this._appendAudit(
+        this.currentUser?.username ?? 'system',
+        this.currentUser?.role ?? 'System',
+        'Ingestion',
+        `Ingested ${newRecords.length} packets`,
+        `Source: ${sourceLabel}`
+      );
+    }
+    this._recomputeIntelligence();
+    this.notify();
+  }
+
+  recordCsvImport(entry) {
+    this.csvHistory = [entry, ...this.csvHistory];
+    this.notify();
+  }
+
+  rollbackCsvImport(importId) {
+    const target = this.csvHistory.find((h) => h.id === importId);
+    if (!target || target.rolledBack) return;
+    const removeSet = new Set(target.importedRecordIds);
+    const remaining = this.packetQueue.toArray().filter((r) => !removeSet.has(r.id));
+    this.packetQueue.clear();
+    this.flowEngine.clear();
+    for (const r of remaining) {
+      this.packetQueue.enqueue(r);
+      this.flowEngine.ingest(r);
+    }
+    this.records = this.packetQueue.toArray();
+    this.flows = this.flowEngine.getAllFlows();
+    this.csvHistory = this.csvHistory.map((h) => (h.id === importId ? { ...h, rolledBack: true } : h));
+    this._appendAudit(
+      this.currentUser?.username ?? 'analyst',
+      this.currentUser?.role ?? 'Analyst',
+      'Ingestion',
+      'CsvImportRolledBack',
+      `Rolled back ${target.fileName} (${target.validRows} records removed).`
+    );
+    this._recomputeIntelligence();
+    this.notify();
+  }
+
+  // Simulator
+  _clearSimTimer() {
+    if (this._simTimer !== null) {
+      window.clearInterval(this._simTimer);
+      this._simTimer = null;
+    }
+  }
+
+  _startSimTick() {
+    this._clearSimTimer();
+    this._simTimer = window.setInterval(() => {
+      const rt = this._simRuntime;
+      if (!rt) {
+        this._clearSimTimer();
+        this.simState = 'idle';
+        this.notify();
+        return;
+      }
+      const batchSize = Math.min(Math.max(2, Math.ceil(rt.cfg.packetsPerSecond / 4)), rt.cfg.packetCount - rt.emitted);
+      if (batchSize <= 0) {
+        this._clearSimTimer();
+        this.simState = 'idle';
+        this._appendAudit(
+          this.currentUser?.username ?? 'operator',
+          this.currentUser?.role ?? 'Analyst',
+          'Ingestion',
+          'SimulationCompleted',
+          `Scenario ${rt.cfg.scenario} emitted ${rt.emitted} synthetic records.`
+        );
+        this._simRuntime = null;
+        void this._finalizeDbCaptureSession('Completed');
+        this.notify();
+        return;
+      }
+      const now = Date.now();
+      const batch = [];
+      for (let i = 0; i < batchSize; i++) {
+        batch.push(generateSimulationPacket(rt.cfg, rt.emitted + i, now));
+      }
+      rt.emitted += batchSize;
+      this.simProgress = { emitted: rt.emitted, total: rt.cfg.packetCount };
+      if (this.currentUser && this.authModeSource !== 'sandbox') {
+        this._pendingDbPackets.push(...batch);
+        if (this._activeDbSessionId) {
+          void this._flushPendingDbPackets(false);
+        }
+      }
+      this.ingestRecords(batch, 'SimulatorStream');
+    }, 260);
+  }
+
+  startSimulation(overrideCfg) {
+    if (this.currentUser) assertPermission(this.currentUser.role, 'run_simulation');
+    const cfg = overrideCfg ?? { ...this.simConfig };
+    this._simRuntime = { cfg, emitted: 0 };
+    this.simProgress = { emitted: 0, total: cfg.packetCount };
+    this.simState = 'running';
+    this.captureSaveNotice = null;
+    this._pendingDbPackets = [];
+    this._activeDbSessionId = null;
+    if (this.currentUser && this.authModeSource !== 'sandbox') {
+      this._startSessionPromise = this._startDbCaptureSession({
+        sourceType: 'Simulation',
+        scenarioName: cfg.scenario,
+        sourceIp: cfg.sourceIp,
+        targetIp: cfg.targetIp,
+        speedProfile: cfg.speedProfile,
+        notes: `Target ${cfg.packetCount} synthetic packets`,
+      }).then((sid) => {
+        if (sid) {
+          this._activeDbSessionId = sid;
+          this.captureSaveNotice = `Recording simulation session #${sid} to database...`;
+          this.notify();
+          void this._flushPendingDbPackets(false);
+        }
+        return sid;
+      }).finally(() => {
+        this._startSessionPromise = null;
+      });
+    } else {
+      this._startSessionPromise = null;
+    }
+    this._appendAudit(
+      this.currentUser?.username ?? 'operator',
+      this.currentUser?.role ?? 'Analyst',
+      'Ingestion',
+      'SimulationStarted',
+      `Started ${cfg.scenario} (${cfg.packetCount} packets at ${cfg.speedProfile} speed).`
+    );
+    this.notify();
+    this._startSimTick();
+  }
+
+  pauseSimulation() {
+    this._clearSimTimer();
+    this.simState = 'paused';
+    void this._flushPendingDbPackets(true);
+    this.notify();
+  }
+
+  resumeSimulation() {
+    if (!this._simRuntime) return;
+    this.simState = 'running';
+    this.notify();
+    this._startSimTick();
+  }
+
+  stopSimulation() {
+    this._clearSimTimer();
+    const hadSession = Boolean(this._activeDbSessionId || this._startSessionPromise);
+    this._simRuntime = null;
+    this.simState = 'idle';
+    if (hadSession) void this._finalizeDbCaptureSession('Stopped');
+    this.notify();
+  }
+
+  // Detection Policies
+  applyRuleProfile(profile) {
+    if (this.currentUser) assertPermission(this.currentUser.role, 'configure_rules');
+    this.ruleProfile = profile;
+    if (profile !== 'Custom') this.rules = createDefaultRules(profile);
+    this._appendAudit(this.currentUser?.username ?? 'system', this.currentUser?.role ?? 'System', 'RuleChange', 'ProfileChanged', `Detection profile set to ${profile}.`);
+    this.notify();
+  }
+
+  updateRule(ruleId, patch) {
+    if (this.currentUser) assertPermission(this.currentUser.role, 'configure_rules');
+    this.ruleProfile = 'Custom';
+    this.rules = this.rules.map((r) => {
+      if (r.id !== ruleId) return r;
+      this.ruleHistory = [createRuleSnapshot(r), ...this.ruleHistory.slice(0, 40)];
+      return { ...r, ...patch, version: r.version + 1, updatedAt: Date.now() };
+    });
+    this._appendAudit(this.currentUser?.username ?? 'system', this.currentUser?.role ?? 'System', 'RuleChange', 'RuleUpdated', `Updated ${ruleId}.`);
+    this.notify();
+  }
+
+  restoreRuleSnapshot(snapshot) {
+    if (this.currentUser) assertPermission(this.currentUser.role, 'configure_rules');
+    this.rules = this.rules.map((r) =>
+      r.id === snapshot.ruleId
+        ? {
+            ...r,
+            threshold: snapshot.threshold,
+            windowSeconds: snapshot.windowSeconds,
+            severity: snapshot.severity,
+            enabled: snapshot.enabled,
+            version: r.version + 1,
+            updatedAt: Date.now(),
+          }
+        : r
+    );
+    this._appendAudit(this.currentUser?.username ?? 'system', this.currentUser?.role ?? 'System', 'RuleChange', 'RuleRestored', `Restored ${snapshot.ruleId} to v${snapshot.version}.`);
+    this.notify();
+  }
+
+  setZScoreConfig(cfg) {
+    this.zScoreConfig = { ...cfg };
+    this.notify();
+  }
+
+  updateIfConfig(cfg) {
+    this.ifConfig = { ...cfg };
+    this.ifEngine.updateConfig(this.ifConfig);
+    this.ifEvaluation = this.ifEngine.trainOnSyntheticLabeledDataset();
+    this.notify();
+  }
+
+  retrainIsolationForest() {
+    this.ifEvaluation = this.ifEngine.trainOnSyntheticLabeledDataset();
+    this._appendAudit(
+      this.currentUser?.username ?? 'system',
+      this.currentUser?.role ?? 'System',
+      'Settings',
+      'IsolationForestRetrained',
+      `Retrained ${this.ifConfig.numTrees} trees (F1=${this.ifEvaluation.f1Score}).`
+    );
+    this.notify();
+  }
+
+  // Alerts & Incidents
+  updateAlertStatus(alertId, status) {
+    if (this.currentUser) assertPermission(this.currentUser.role, 'manage_alerts');
+    this.alerts = this.alerts.map((a) => (a.id === alertId ? { ...a, status } : a));
+    this._appendAudit(this.currentUser?.username ?? 'operator', this.currentUser?.role ?? 'Analyst', 'Incident', 'AlertStatusChanged', `${alertId} -> ${status}`);
+    this._recomputeIntelligence();
+    void this.saveAlertTriage(alertId, { status });
+    this.notify();
+  }
+
+  addAlertNote(alertId, note) {
+    if (this.currentUser) assertPermission(this.currentUser.role, 'manage_alerts');
+    if (!String(note || '').trim()) return;
+    const stamped = `[${new Date().toLocaleTimeString()}] ${this.currentUser?.username ?? 'analyst'}: ${note.trim()}`;
+    this.alerts = this.alerts.map((a) => (a.id === alertId ? { ...a, analystNotes: [...a.analystNotes, stamped] } : a));
+    this.notify();
+  }
+
+  createIncident(alertId) {
+    if (this.currentUser) assertPermission(this.currentUser.role, 'manage_incidents');
+    const alert = this.alerts.find((a) => a.id === alertId);
+    if (!alert) return null;
+    const repMap = new Map(this.watchlist.map((w) => [w.ip, w]));
+    const inc = createIncidentFromAlert(
+      alert,
+      this.currentUser?.username ?? 'analyst',
+      this.devices,
+      repMap,
+      DEFAULT_SLA_POLICIES,
+      this.incidents.length
+    );
+    this.incidents = [inc, ...this.incidents];
+    this.alerts = this.alerts.map((a) => (a.id === alertId ? { ...a, linkedIncidentId: inc.id, status: 'Investigating' } : a));
+    this._appendAudit(this.currentUser?.username ?? 'analyst', this.currentUser?.role ?? 'Analyst', 'Incident', 'IncidentCreated', `Created ${inc.id} from ${alert.id} (Risk=${inc.riskScore}).`);
+    this.notify();
+    return inc;
+  }
+
+  updateIncidentStatus(incidentId, status) {
+    if (this.currentUser) assertPermission(this.currentUser.role, 'manage_incidents');
+    const actor = this.currentUser?.username ?? 'analyst';
+    this.incidents = this.incidents.map((inc) => {
+      if (inc.id !== incidentId) return inc;
+      const now = Date.now();
+      return {
+        ...inc,
+        status,
+        firstRespondedAt: inc.firstRespondedAt ?? (status !== 'Open' ? now : undefined),
+        resolvedAt: status === 'Resolved' || status === 'Closed' ? now : inc.resolvedAt,
+        timeline: [...inc.timeline, { action: `Status changed to ${status}`, actor, timestamp: now }],
+      };
+    });
+    this._appendAudit(actor, this.currentUser?.role ?? 'Analyst', 'Incident', 'IncidentStatusChanged', `${incidentId} -> ${status}`);
+    this.notify();
+  }
+
+  togglePlaybookStep(incidentId, stepId) {
+    if (this.currentUser) assertPermission(this.currentUser.role, 'manage_incidents');
+    const actor = this.currentUser?.username ?? 'analyst';
+    this.incidents = this.incidents.map((inc) => {
+      if (inc.id !== incidentId) return inc;
+      return {
+        ...inc,
+        firstRespondedAt: inc.firstRespondedAt ?? Date.now(),
+        playbookSteps: inc.playbookSteps.map((s) =>
+          s.id === stepId
+            ? { ...s, completed: !s.completed, completedBy: !s.completed ? actor : undefined, completedAt: !s.completed ? Date.now() : undefined }
+            : s
+        ),
+      };
+    });
+    this.notify();
+  }
+
+  addIncidentNote(incidentId, text) {
+    if (this.currentUser) assertPermission(this.currentUser.role, 'manage_incidents');
+    if (!String(text || '').trim()) return;
+    const actor = this.currentUser?.username ?? 'analyst';
+    this.incidents = this.incidents.map((inc) =>
+      inc.id === incidentId
+        ? { ...inc, notes: [...inc.notes, { author: actor, text: text.trim(), timestamp: Date.now() }] }
+        : inc
+    );
+    this.notify();
+  }
+
+  // Devices & Watchlist
+  setImportanceWeights(w) {
+    this.importanceWeights = { ...w };
+    this._recomputeIntelligence();
+    this.notify();
+  }
+
+  updateDeviceOverride(ip, patch) {
+    this.deviceOverrides.set(ip, { ...(this.deviceOverrides.get(ip) ?? {}), ...patch });
+    this._recomputeIntelligence();
+    this.notify();
+  }
+
+  upsertWatchlistEntry(entry) {
+    const idx = this.watchlist.findIndex((e) => e.ip === entry.ip);
+    if (idx >= 0) this.watchlist = this.watchlist.map((e, i) => (i === idx ? entry : e));
+    else this.watchlist = [entry, ...this.watchlist];
+    writeJson(STORAGE_KEYS.watchlist, this.watchlist);
+    this._appendAudit(this.currentUser?.username ?? 'analyst', this.currentUser?.role ?? 'Analyst', 'Settings', 'WatchlistUpdated', `${entry.ip} marked ${entry.classification}.`);
+    this.notify();
+  }
+
+  // Dashboard customization
+  applyDashboardPreset(preset) {
+    this.dashboardPreset = preset;
+    const allowed = new Set(PRESET_VISIBILITY[preset]);
+    this.widgets = this.widgets.map((w) => ({ ...w, visible: allowed.has(w.id) }));
+    writeJson(STORAGE_KEYS.widgets, this.widgets);
+    this.notify();
+  }
+
+  toggleWidgetVisibility(id) {
+    this.dashboardPreset = 'Custom Dashboard';
+    this.widgets = this.widgets.map((w) => (w.id === id ? { ...w, visible: !w.visible } : w));
+    writeJson(STORAGE_KEYS.widgets, this.widgets);
+    this.notify();
+  }
+
+  moveWidgetOrder(id, dir) {
+    this.dashboardPreset = 'Custom Dashboard';
+    const sorted = [...this.widgets].sort((a, b) => a.order - b.order);
+    const idx = sorted.findIndex((w) => w.id === id);
+    const swapIdx = idx + dir;
+    if (idx < 0 || swapIdx < 0 || swapIdx >= sorted.length) return;
+    const tmp = sorted[idx].order;
+    sorted[idx] = { ...sorted[idx], order: sorted[swapIdx].order };
+    sorted[swapIdx] = { ...sorted[swapIdx], order: tmp };
+    this.widgets = sorted;
+    writeJson(STORAGE_KEYS.widgets, this.widgets);
+    this.notify();
+  }
+
+  setRetentionPolicy(p) {
+    this.retentionPolicy = { ...p };
+    writeJson(STORAGE_KEYS.retention, this.retentionPolicy);
+    this.notify();
+  }
+
+  // Backups
+  async exportFullBackupJson() {
+    if (this.currentUser) assertPermission(this.currentUser.role, 'manage_backups');
+    const data = {
+      schemaVersion: 1,
+      exportedAt: new Date().toISOString(),
+      rules: this.rules,
+      zScoreConfig: this.zScoreConfig,
+      ifConfig: this.ifConfig,
+      watchlist: this.watchlist,
+      retentionPolicy: this.retentionPolicy,
+      alerts: this.alerts,
+      incidents: this.incidents,
+    };
+    const sha256 = await computeSha256Hex(JSON.stringify(data));
+    this._appendAudit(
+      this.currentUser?.username ?? 'admin',
+      this.currentUser?.role ?? 'Admin',
+      'Backup',
+      'BackupExported',
+      `Exported signed configuration & incident backup (SHA-256 ${sha256.slice(0, 12)}...).`
+    );
+    this.notify();
+    return JSON.stringify({ sha256, payload: data }, null, 2);
+  }
+
+  async restoreFullBackupJson(jsonStr) {
+    if (this.currentUser) assertPermission(this.currentUser.role, 'manage_backups');
+    try {
+      const parsed = JSON.parse(jsonStr);
+      if (!parsed.sha256 || !parsed.payload) {
+        return { ok: false, error: 'Invalid backup archive structure.' };
+      }
+      const computed = await computeSha256Hex(JSON.stringify(parsed.payload));
+      if (computed !== parsed.sha256) {
+        return { ok: false, error: 'Backup integrity verification failed: SHA-256 checksum mismatch.' };
+      }
+      const p = parsed.payload;
+      if (p.rules) this.rules = p.rules;
+      if (p.zScoreConfig) this.zScoreConfig = p.zScoreConfig;
+      if (p.ifConfig) this.updateIfConfig(p.ifConfig);
+      if (p.watchlist) {
+        this.watchlist = p.watchlist;
+        writeJson(STORAGE_KEYS.watchlist, this.watchlist);
+      }
+      if (p.retentionPolicy) this.setRetentionPolicy(p.retentionPolicy);
+      if (p.alerts) this.alerts = p.alerts;
+      if (p.incidents) this.incidents = p.incidents;
+      this._recomputeIntelligence();
+      this._appendAudit(
+        this.currentUser?.username ?? 'admin',
+        this.currentUser?.role ?? 'Admin',
+        'Backup',
+        'BackupRestored',
+        `Verified SHA-256 (${computed.slice(0, 12)}...) and restored backup state.`
+      );
+      this.notify();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Failed to parse backup JSON.' };
+    }
+  }
+}
+
+export const store = new NetGuardStore();

@@ -1,0 +1,11 @@
+{
+  "Version": 1,
+  "Hash": "cmVupLeSsD/s/IYNvnuUo8qMRem+Po3KRO6ZUz4iVkk=",
+  "Source": "NetGuard.Web",
+  "BasePath": "_content/NetGuard.Web",
+  "Mode": "Default",
+  "ManifestType": "Build",
+  "ReferencedProjectsConfiguration": [],
+  "DiscoveryPatterns": [],
+  "Assets": []
+}

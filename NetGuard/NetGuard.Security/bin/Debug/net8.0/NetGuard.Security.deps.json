@@ -1,0 +1,56 @@
+{
+  "runtimeTarget": {
+    "name": ".NETCoreApp,Version=v8.0",
+    "signature": ""
+  },
+  "compilationOptions": {},
+  "targets": {
+    ".NETCoreApp,Version=v8.0": {
+      "NetGuard.Security/1.0.0": {
+        "dependencies": {
+          "NetGuard.DSA": "1.0.0",
+          "NetGuard.Domain": "1.0.0"
+        },
+        "runtime": {
+          "NetGuard.Security.dll": {}
+        }
+      },
+      "NetGuard.Domain/1.0.0": {
+        "runtime": {
+          "NetGuard.Domain.dll": {
+            "assemblyVersion": "1.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      },
+      "NetGuard.DSA/1.0.0": {
+        "dependencies": {
+          "NetGuard.Domain": "1.0.0"
+        },
+        "runtime": {
+          "NetGuard.DSA.dll": {
+            "assemblyVersion": "1.0.0",
+            "fileVersion": "1.0.0.0"
+          }
+        }
+      }
+    }
+  },
+  "libraries": {
+    "NetGuard.Security/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "NetGuard.Domain/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    },
+    "NetGuard.DSA/1.0.0": {
+      "type": "project",
+      "serviceable": false,
+      "sha512": ""
+    }
+  }
+}
