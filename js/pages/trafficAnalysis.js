@@ -26,27 +26,75 @@ const MAPPING_FIELDS = [
   ['label', 'Label'],
 ];
 
+const PORT_SERVICES = {
+  22: 'SSH',
+  53: 'DNS',
+  80: 'HTTP',
+  123: 'NTP',
+  443: 'HTTPS',
+  554: 'RTSP',
+  3389: 'RDP',
+  5432: 'PostgreSQL',
+  8080: 'HTTP-Alt',
+};
+
+const HEATMAP_VLANS = [10, 20, 30, 40, 0];
+const HEATMAP_PROTOS = ['HTTPS', 'TCP', 'UDP', 'DNS', 'ICMPv6', 'HTTP', 'OTHER'];
+
 function computeAnalytics(records) {
   const portMap = new Map();
   const dirMap = new Map();
+  const dirBytes = new Map();
+  const talkerMap = new Map();
+  const heatMap = new Map(); // "vlan|proto" -> { count, anom }
+
   const sizeBuckets = [
     { label: '0-128 B', value: 0 },
     { label: '129-512 B', value: 0 },
     { label: '513-1024 B', value: 0 },
     { label: '1025+ B', value: 0 },
   ];
+
   for (const r of records) {
-    portMap.set(String(r.destinationPort), (portMap.get(String(r.destinationPort)) ?? 0) + 1);
+    const portKey = String(r.destinationPort);
+    portMap.set(portKey, (portMap.get(portKey) ?? 0) + 1);
     dirMap.set(r.direction, (dirMap.get(r.direction) ?? 0) + 1);
+    dirBytes.set(r.direction, (dirBytes.get(r.direction) ?? 0) + (Number(r.packetSize) || 0));
+
     if (r.packetSize <= 128) sizeBuckets[0].value++;
     else if (r.packetSize <= 512) sizeBuckets[1].value++;
     else if (r.packetSize <= 1024) sizeBuckets[2].value++;
     else sizeBuckets[3].value++;
+
+    // Top talkers
+    const cur = talkerMap.get(r.sourceIp) || { ip: r.sourceIp, pkts: 0, bytes: 0, inBytes: 0, outBytes: 0, anom: 0 };
+    const sz = Number(r.packetSize) || 0;
+    cur.pkts++;
+    cur.bytes += sz;
+    if (r.direction === 'Inbound') cur.inBytes += sz;
+    else cur.outBytes += sz;
+    if (r.label === 'Anomalous') cur.anom++;
+    talkerMap.set(r.sourceIp, cur);
+
+    // VLAN x Protocol matrix
+    const vlan = HEATMAP_VLANS.includes(Number(r.vlanId)) ? Number(r.vlanId) : 0;
+    const rawProto = String(r.protocol || 'OTHER').toUpperCase();
+    const proto = HEATMAP_PROTOS.find((p) => p.toUpperCase() === rawProto) || 'OTHER';
+    const hk = `${vlan}|${proto}`;
+    const cell = heatMap.get(hk) || { count: 0, anom: 0 };
+    cell.count++;
+    if (r.label === 'Anomalous') cell.anom++;
+    heatMap.set(hk, cell);
   }
+
   const topPorts = Array.from(portMap.entries())
     .sort((a, b) => b[1] - a[1])
     .slice(0, 6)
-    .map(([p, value]) => ({ label: `Port ${p}`, value, tone: 'sky' }));
+    .map(([p, value]) => ({
+      label: PORT_SERVICES[Number(p)] ? `${p} ${PORT_SERVICES[Number(p)]}` : `Port ${p}`,
+      value,
+      tone: 'sky',
+    }));
 
   const dirSlices = Array.from(dirMap.entries()).map(([label, value], i) => ({
     label,
@@ -54,8 +102,18 @@ function computeAnalytics(records) {
     strokeHex: ['#0284c7', '#06b6d4', '#10b981', '#f59e0b'][i % 4],
   }));
 
+  const dirVolumeItems = ['Inbound', 'Outbound', 'Internal'].map((d) => ({
+    label: d,
+    value: Math.round((dirBytes.get(d) || 0) / 1024),
+    tone: d === 'Inbound' ? 'amber' : d === 'Outbound' ? 'sky' : 'emerald',
+  }));
+
+  const topTalkers = Array.from(talkerMap.values())
+    .sort((a, b) => b.bytes - a.bytes)
+    .slice(0, 6);
+
   const trend = records.slice(-16).map((r, i) => ({ label: `#${i + 1}`, value: r.packetSize }));
-  return { topPorts, dirSlices, sizeBuckets, trend };
+  return { topPorts, dirSlices, dirVolumeItems, topTalkers, heatMap, sizeBuckets, trend };
 }
 
 export function renderTrafficAnalysisPage() {
@@ -81,6 +139,79 @@ export function renderTrafficAnalysisPage() {
         <div class="card">
           <h3 class="card-title" style="margin-bottom:12px">Traffic Direction Split</h3>
           ${renderDonutChart({ slices: analytics.dirSlices, centerLabel: 'Flows', centerValue: records.length })}
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card stack-sm">
+          <div class="flex-between">
+            <h3 class="card-title">Top Talkers &amp; Bandwidth Spike Breakdown</h3>
+            <span class="font-mono text-11 text-subtle">Top 6 Source IPs</span>
+          </div>
+          <div class="table-wrap">
+            <table class="ng-table compact">
+              <thead>
+                <tr>
+                  <th>Source IP</th>
+                  <th class="text-right">Pkts</th>
+                  <th class="text-right">Volume</th>
+                  <th class="text-right">In / Out</th>
+                  <th class="text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${analytics.topTalkers
+                  .map((t) => {
+                    const isCulprit = (store.spikeAlert && store.spikeAlert.sourceIp === t.ip) || t.anom > 0;
+                    const dev = store.devices.find((d) => d.ipAddress === t.ip);
+                    return `
+                      <tr class="${isCulprit ? 'watchlist-row' : ''}">
+                        <td class="font-mono text-primary whitespace-nowrap" title="${esc(dev?.hostname || t.ip)}">${esc(t.ip)}</td>
+                        <td class="font-mono text-right tabular-nums">${t.pkts}</td>
+                        <td class="font-mono text-right tabular-nums text-sky">${(t.bytes / 1024).toFixed(1)} KB</td>
+                        <td class="font-mono text-right tabular-nums text-subtle">${(t.inBytes / 1024).toFixed(1)}/${(t.outBytes / 1024).toFixed(1)}</td>
+                        <td class="text-right ${isCulprit ? 'text-rose font-semibold' : 'text-emerald'}">${isCulprit ? `Spike (${t.anom})` : 'Normal'}</td>
+                      </tr>`;
+                  })
+                  .join('')}
+              </tbody>
+            </table>
+          </div>
+          <div class="divider-top">
+            <div class="sub-title" style="margin-bottom:8px">Inbound vs Outbound vs Internal Volume (KB)</div>
+            ${renderHorizontalBarList({ items: analytics.dirVolumeItems, unit: 'KB' })}
+          </div>
+        </div>
+
+        <div class="card stack-sm">
+          <div class="flex-between">
+            <h3 class="card-title">Protocol &amp; VLAN Anomaly Heatmap</h3>
+            <span class="font-mono text-11 text-subtle">Red cell = anomalous hits</span>
+          </div>
+          <div class="table-wrap">
+            <table class="heatmap-table">
+              <thead>
+                <tr>
+                  <th style="text-align:left">VLAN</th>
+                  ${HEATMAP_PROTOS.map((p) => `<th>${esc(p)}</th>`).join('')}
+                </tr>
+              </thead>
+              <tbody>
+                ${HEATMAP_VLANS.map(
+                  (v) => `
+                  <tr>
+                    <th style="text-align:left;padding-right:8px">${v === 0 ? 'Ext/0' : `VLAN ${v}`}</th>
+                    ${HEATMAP_PROTOS.map((p) => {
+                      const cell = analytics.heatMap.get(`${v}|${p}`) || { count: 0, anom: 0 };
+                      const cls = cell.anom > 0 ? 'heatmap-anom' : cell.count === 0 ? 'heat-zero' : cell.count > 12 ? 'heat-high' : 'heat-low';
+                      return `<td class="${cls}" title="${v === 0 ? 'External/Default' : `VLAN ${v}`} · ${p}: ${cell.count} pkts, ${cell.anom} anomalous">${cell.count}${cell.anom > 0 ? '*' : ''}</td>`;
+                    }).join('')}
+                  </tr>`
+                ).join('')}
+              </tbody>
+            </table>
+          </div>
+          <p class="text-11 text-subtle">Cells marked with <strong>*</strong> contain packets flagged anomalous by rule or statistical detection.</p>
         </div>
       </div>
 

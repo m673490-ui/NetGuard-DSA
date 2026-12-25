@@ -34,6 +34,7 @@ import {
   validatePasswordStrength,
 } from './security.js';
 import { buildNetworkIntelligence, createIncidentFromAlert, INITIAL_WATCHLIST } from './intelligence.js';
+import { exportTrafficToPcap, parsePcapBuffer } from './pcap.js';
 
 test('CustomHashTable inserts, resizes, retrieves, and deletes accurately', () => {
   const ht = new CustomHashTable(8);
@@ -218,3 +219,40 @@ test('Security enforces RBAC, PBKDF2 hashing, approval, and lockout after 5 fail
   const bench = runDsaMicroBenchmarks(500);
   assert.equal(bench.length, 4);
 });
+
+test('PCAP codec round-trips IPv4 TCP/SYN, UDP/DNS, IPv6 HTTPS and rejects invalid headers', () => {
+  const sample = [
+    {
+      id: 't1', timestamp: 1_700_000_000_100, sourceIp: '203.0.113.45', destinationIp: '10.0.1.10',
+      ipVersion: 4, sourcePort: 51234, destinationPort: 443, protocol: 'HTTPS',
+      packetSize: 120, tcpFlags: { syn: true, ack: false, fin: false, rst: false },
+      vlanId: 10, direction: 'Inbound', sourceType: 'Simulator',
+    },
+    {
+      id: 't2', timestamp: 1_700_000_000_250, sourceIp: '192.168.10.22', destinationIp: '10.0.1.254',
+      ipVersion: 4, sourcePort: 54000, destinationPort: 53, protocol: 'DNS',
+      packetSize: 92, vlanId: 20, direction: 'Internal', sourceType: 'Simulator',
+    },
+    {
+      id: 't3', timestamp: 1_700_000_000_400, sourceIp: '2001:db8:10::42', destinationIp: '2001:db8:1::10',
+      ipVersion: 6, sourcePort: 49200, destinationPort: 443, protocol: 'HTTPS',
+      packetSize: 310, tcpFlags: { syn: false, ack: true, fin: false, rst: false },
+      vlanId: 10, direction: 'Internal', sourceType: 'Simulator',
+    },
+  ];
+  const bytes = exportTrafficToPcap(sample);
+  assert.ok(bytes instanceof Uint8Array);
+  assert.ok(bytes.byteLength > 24);
+  const parsed = parsePcapBuffer(bytes);
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.records.length, 3);
+  assert.equal(parsed.records[0].sourceIp, '203.0.113.45');
+  assert.equal(parsed.records[0].destinationPort, 443);
+  assert.equal(parsed.records[0].tcpFlags?.syn, true);
+  assert.equal(parsed.records[1].protocol, 'DNS');
+  assert.equal(parsed.records[2].ipVersion, 6);
+  assert.equal(parsed.records[2].sourceIp, '2001:db8:10::42');
+  const bad = parsePcapBuffer(new Uint8Array(32));
+  assert.equal(bad.ok, false);
+});
+

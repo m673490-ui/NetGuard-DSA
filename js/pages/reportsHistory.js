@@ -1,4 +1,5 @@
 import { exportTrafficToCsv } from '../core/csv.js';
+import { downloadBinaryFile, exportTrafficToPcap, parsePcapBuffer } from '../core/pcap.js';
 import { downloadTextFile, esc, icon } from '../dom.js';
 import { store } from '../state.js';
 
@@ -17,10 +18,13 @@ export function renderReportsHistoryPage() {
           </div>
           <div class="toolbar-group">
             <button type="button" class="btn" data-action="rep-csv">${icon('download', 'ng-icon ng-icon-sm')}<span>Export Traffic CSV</span></button>
+            <button type="button" class="btn" data-action="rep-pcap">${icon('download', 'ng-icon ng-icon-sm')}<span>Export Wireshark PCAP</span></button>
+            <label class="btn" style="cursor:pointer">${icon('upload', 'ng-icon ng-icon-sm')}<span>Import .pcap</span><input id="ng-rep-pcap-file" type="file" accept=".pcap" class="sr-only" /></label>
             <button type="button" class="btn" data-action="rep-json">${icon('download', 'ng-icon ng-icon-sm')}<span>Export SOC JSON</span></button>
             <button type="button" class="btn btn-primary" data-action="rep-print">${icon('printer', 'ng-icon ng-icon-sm')}<span>Print / Save PDF</span></button>
           </div>
         </div>
+        ${store.pcapNotice ? `<div class="alert-success" role="status" style="margin-bottom:0">${esc(store.pcapNotice)}</div>` : ''}
 
         <div class="grid-4">
           <div class="inset-box"><div class="text-subtle">Tracked Packets</div><div class="font-mono text-2xl font-bold text-primary" style="margin-top:4px">${records.length}</div></div>
@@ -105,7 +109,10 @@ export function renderReportsHistoryPage() {
                           <td class="font-mono text-right tabular-nums">${s.packetCount}</td>
                           <td class="font-mono text-right tabular-nums">${s.alertCount}</td>
                           <td class="text-muted">${esc(s.status)}</td>
-                          <td><button type="button" class="btn btn-sm" data-action="rep-cap-csv" data-sid="${s.id}">CSV</button></td>
+                          <td class="toolbar-group" style="gap:6px">
+                            <button type="button" class="btn btn-sm" data-action="rep-cap-csv" data-sid="${s.id}">CSV</button>
+                            <button type="button" class="btn btn-sm" data-action="rep-cap-pcap" data-sid="${s.id}">.pcap</button>
+                          </td>
                         </tr>`
                         )
                         .join('')}
@@ -142,6 +149,33 @@ export function bindReportsHistoryPage(root) {
   if (csvBtn) {
     csvBtn.addEventListener('click', () => {
       downloadTextFile(exportTrafficToCsv(store.records), 'netguard-traffic-report.csv', 'text/csv;charset=utf-8;');
+    });
+  }
+
+  root.querySelector('[data-action="rep-pcap"]')?.addEventListener('click', () => {
+    downloadBinaryFile(exportTrafficToPcap(store.records), 'netguard-traffic-report.pcap');
+  });
+
+  const repPcapInput = root.querySelector('#ng-rep-pcap-file');
+  if (repPcapInput) {
+    repPcapInput.addEventListener('change', async () => {
+      const f = repPcapInput.files?.[0];
+      if (!f) return;
+      try {
+        const buf = await f.arrayBuffer();
+        const res = parsePcapBuffer(buf);
+        if (!res.ok) {
+          store.pcapNotice = `PCAP import failed: ${res.error}`;
+          store.notify();
+          return;
+        }
+        store.ingestRecords(res.records, `PCAP:${f.name}`);
+        store.pcapNotice = `Imported ${res.records.length} packet(s) from ${f.name}${res.skipped ? ` (${res.skipped} skipped)` : ''}.`;
+        store.notify();
+      } catch {
+        store.pcapNotice = 'Could not read the selected .pcap file.';
+        store.notify();
+      }
     });
   }
 
@@ -210,6 +244,17 @@ export function bindReportsHistoryPage(root) {
       const rows = await store.fetchCaptureRecords(sid);
       if (rows.length > 0) {
         downloadTextFile(exportTrafficToCsv(rows), `netguard-capture-${sid}.csv`, 'text/csv;charset=utf-8;');
+      }
+    });
+  });
+
+  root.querySelectorAll('[data-action="rep-cap-pcap"]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const sid = Number(btn.getAttribute('data-sid'));
+      if (!sid) return;
+      const rows = await store.fetchCaptureRecords(sid);
+      if (rows.length > 0) {
+        downloadBinaryFile(exportTrafficToPcap(rows), `netguard-capture-${sid}.pcap`);
       }
     });
   });

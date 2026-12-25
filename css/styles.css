@@ -2196,4 +2196,190 @@ html.dark .spike-btn-inspect {
   display: inline-block;
 }
 
+/* Flow Particle Animation */
+.flow-particle {
+  pointer-events: none;
+  filter: drop-shadow(0 0 2px rgba(14, 165, 233, 0.45));
+}
 
+@media (prefers-reduced-motion: reduce) {
+  .flow-particle {
+    display: none !important;
+  }
+}
+
+/* Traffic Playback / Time-Scrubber */
+.playback-spark-svg {
+  width: 100%;
+  height: 84px;
+  display: block;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--bg-code);
+}
+
+.scrubber-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.scrubber-range {
+  width: 100%;
+  height: 8px;
+  accent-color: #0ea5e9;
+  cursor: pointer;
+}
+
+/* Presentation Mode Multi-Stage Demo */
+.stage-stepper {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
+  gap: 8px;
+}
+
+.stage-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--bg-code);
+  color: var(--text-muted);
+  text-align: left;
+  font-size: 12px;
+  font-weight: 500;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.stage-pill:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.stage-pill.completed {
+  border-color: rgba(16, 185, 129, 0.5);
+  color: var(--emerald-text);
+}
+
+.stage-pill.current {
+  font-weight: 600;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.stage-pill.current.tone-emerald { border-color: #10b981; }
+.stage-pill.current.tone-amber { border-color: #f59e0b; }
+.stage-pill.current.tone-rose { border-color: #f43f5e; }
+.stage-pill.current.tone-sky { border-color: #0ea5e9; }
+
+.stage-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 9999px;
+  background: var(--bg-surface-subtle);
+  border: 1px solid var(--border-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.stage-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.presentation-stage-card {
+  padding: 24px;
+  border-radius: var(--radius-xl);
+  border: 1.5px solid var(--border-strong);
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  box-shadow: var(--shadow-sm);
+}
+
+.presentation-stage-card.tone-emerald { border-color: rgba(16, 185, 129, 0.65); }
+.presentation-stage-card.tone-amber { border-color: rgba(245, 158, 11, 0.72); }
+.presentation-stage-card.tone-rose { border-color: rgba(244, 63, 94, 0.8); background: linear-gradient(135deg, rgba(225, 29, 72, 0.08), var(--bg-surface)); }
+.presentation-stage-card.tone-sky { border-color: rgba(14, 165, 233, 0.7); }
+
+.stage-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  border-radius: var(--radius-md);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.stage-badge.tone-emerald { background: rgba(16, 185, 129, 0.16); color: var(--emerald-text); }
+.stage-badge.tone-amber { background: rgba(245, 158, 11, 0.18); color: var(--amber); }
+.stage-badge.tone-rose { background: rgba(244, 63, 94, 0.2); color: var(--rose-text); }
+.stage-badge.tone-sky { background: rgba(14, 165, 233, 0.18); color: var(--accent-text); }
+
+.presentation-headline {
+  font-family: var(--font-display);
+  font-size: clamp(24px, 3vw, 32px);
+  font-weight: 700;
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+
+.presentation-narrative {
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  max-width: 72ch;
+}
+
+/* Anomaly Heatmap cell */
+.heatmap-anom {
+  background: rgba(225, 29, 72, 0.24) !important;
+  color: var(--rose-text) !important;
+  font-weight: 700;
+}
+html.dark .heatmap-anom {
+  background: rgba(225, 29, 72, 0.36) !important;
+  color: #fecdd3 !important;
+}
+
+/* Auto-Mitigation Policy Cards */
+.mit-rule-card {
+  padding: 16px;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border);
+  background: var(--bg-code);
+  display: flex;
+  flex-direction: column;
+}
+.mit-rule-card.disabled {
+  opacity: 0.65;
+}
+
+/* Speed Test KPI Strip */
+.speed-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (min-width: 640px) {
+  .speed-stat-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (min-width: 1024px) {
+  .speed-stat-grid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}

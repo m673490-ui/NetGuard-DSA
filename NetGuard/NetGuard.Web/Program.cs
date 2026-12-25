@@ -360,6 +360,33 @@ api.MapDelete("/sessions/{id:long}", async (long id, int? actorUserId, bool? isA
     return Results.Ok(new { ok = true });
 });
 
+// ---------- Current Network Speed Test (Bounded, Stateless) ----------
+var speedTestPayload = new byte[512 * 1024];
+Array.Fill(speedTestPayload, (byte)0x4E);
+
+api.MapGet("/network/speedtest/download", (int? bytes, HttpResponse res) =>
+{
+    var size = Math.Clamp(bytes ?? 262144, 16384, speedTestPayload.Length);
+    res.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+    return Results.Bytes(speedTestPayload.AsMemory(0, size).ToArray(), "application/octet-stream");
+});
+
+api.MapPost("/network/speedtest/upload", async (HttpRequest req, HttpResponse res, CancellationToken ct) =>
+{
+    var sw = System.Diagnostics.Stopwatch.StartNew();
+    const int maxUpload = 1024 * 1024;
+    var buffer = new byte[8192];
+    long total = 0;
+    int read;
+    while ((read = await req.Body.ReadAsync(buffer.AsMemory(0, buffer.Length), ct)) > 0)
+    {
+        total += read;
+        if (total > maxUpload) return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+    }
+    res.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+    return Results.Ok(new { receivedBytes = total, serverTimeMs = sw.ElapsedMilliseconds });
+});
+
 app.Run();
 
 public sealed record SimulateRequest(string Scenario, int PacketCount = 24);

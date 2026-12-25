@@ -2,24 +2,30 @@ import { bindLoginView, cleanupLoginView, renderLoginView } from './components/l
 import { bindShell, renderShell } from './components/shell.js';
 import { bindAlertsCenterPage, renderAlertsCenterPage } from './pages/alertsCenter.js';
 import { bindDashboardPage, renderDashboardPage } from './pages/dashboard.js';
+import { bindAutoMitigationPage, renderAutoMitigationPage } from './pages/autoMitigation.js';
 import { bindDevicesIntelligencePage, renderDevicesIntelligencePage } from './pages/devicesIntelligence.js';
 import { bindFirewallPage, renderFirewallPage } from './pages/firewallPage.js';
 import { bindLiveMonitoringPage, renderLiveMonitoringPage } from './pages/liveMonitoring.js';
 import { bindNetworkTopologyPage, renderNetworkTopologyPage } from './pages/networkTopology.js';
+import { bindPresentationModePage, renderPresentationModePage } from './pages/presentationMode.js';
 import { bindReportsHistoryPage, renderReportsHistoryPage } from './pages/reportsHistory.js';
 import { bindSettingsPage, renderSettingsPage } from './pages/settings.js';
 import { bindSimulationLabPage, renderSimulationLabPage } from './pages/simulationLab.js';
 import { bindThreatDetectionPage, renderThreatDetectionPage } from './pages/threatDetection.js';
 import { bindTrafficAnalysisPage, renderTrafficAnalysisPage } from './pages/trafficAnalysis.js';
+import { bindTrafficPlaybackPage, renderTrafficPlaybackPage } from './pages/trafficPlayback.js';
 import { store } from './state.js';
 
 const PAGE_REGISTRY = {
   dashboard: { render: renderDashboardPage, bind: bindDashboardPage },
   'live-monitoring': { render: renderLiveMonitoringPage, bind: bindLiveMonitoringPage },
   'traffic-analysis': { render: renderTrafficAnalysisPage, bind: bindTrafficAnalysisPage },
+  'traffic-playback': { render: renderTrafficPlaybackPage, bind: bindTrafficPlaybackPage },
+  'presentation-mode': { render: renderPresentationModePage, bind: bindPresentationModePage },
   'threat-detection': { render: renderThreatDetectionPage, bind: bindThreatDetectionPage },
   'alerts-center': { render: renderAlertsCenterPage, bind: bindAlertsCenterPage },
   firewall: { render: renderFirewallPage, bind: bindFirewallPage },
+  'auto-mitigation': { render: renderAutoMitigationPage, bind: bindAutoMitigationPage },
   'network-topology': { render: renderNetworkTopologyPage, bind: bindNetworkTopologyPage },
   'devices-intelligence': { render: renderDevicesIntelligencePage, bind: bindDevicesIntelligencePage },
   'reports-history': { render: renderReportsHistoryPage, bind: bindReportsHistoryPage },
@@ -118,7 +124,16 @@ window.addEventListener('keydown', (e) => {
   if (pendingG) {
     pendingG = false;
     if (pendingGTimer) clearTimeout(pendingGTimer);
-    const map = { d: 'dashboard', l: 'live-monitoring', a: 'alerts-center', f: 'firewall', s: 'simulation-lab' };
+    const map = {
+      d: 'dashboard',
+      l: 'live-monitoring',
+      a: 'alerts-center',
+      f: 'firewall',
+      s: 'simulation-lab',
+      p: 'presentation-mode',
+      r: 'traffic-playback',
+      m: 'auto-mitigation',
+    };
     if (map[k]) store.setActivePage(map[k]);
     return;
   }

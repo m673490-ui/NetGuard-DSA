@@ -5,9 +5,12 @@ export const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
   { id: 'live-monitoring', label: 'Live Monitoring', icon: 'activity' },
   { id: 'traffic-analysis', label: 'Traffic Analysis', icon: 'chart' },
+  { id: 'traffic-playback', label: 'Traffic Playback', icon: 'film' },
+  { id: 'presentation-mode', label: 'Presentation Mode', icon: 'monitor' },
   { id: 'threat-detection', label: 'Threat Detection', icon: 'cpu' },
   { id: 'alerts-center', label: 'Alerts Center', icon: 'alert' },
   { id: 'firewall', label: 'Firewall & Blocking', icon: 'shield' },
+  { id: 'auto-mitigation', label: 'Auto-Mitigation', icon: 'shieldZap' },
   { id: 'network-topology', label: 'Network Topology', icon: 'network' },
   { id: 'devices-intelligence', label: 'Devices & Intelligence', icon: 'server' },
   { id: 'reports-history', label: 'Reports & History', icon: 'file' },
@@ -29,6 +32,8 @@ function renderNavButtons(activePage, activeAlertsCount, pendingUsersCount, isCo
     if (!isCollapsed) {
       if (item.id === 'alerts-center' && activeAlertsCount > 0) {
         badge = `<span class="nav-badge">${activeAlertsCount}</span>`;
+      } else if (item.id === 'auto-mitigation' && store.pendingMitigations.length > 0) {
+        badge = `<span class="nav-badge nav-badge-amber" title="${store.pendingMitigations.length} pending mitigation(s)">${store.pendingMitigations.length}</span>`;
       } else if (item.id === 'settings' && pendingUsersCount > 0) {
         badge = `<span class="nav-badge nav-badge-amber" title="${pendingUsersCount} pending access request(s)">${pendingUsersCount}</span>`;
       }
@@ -122,6 +127,9 @@ function renderShortcutsModal() {
     ['g then a', 'Jump to Alerts Center'],
     ['g then f', 'Jump to Firewall & Blocking'],
     ['g then s', 'Jump to Simulation Lab'],
+    ['g then p', 'Jump to Presentation Mode'],
+    ['g then r', 'Jump to Traffic Playback'],
+    ['g then m', 'Jump to Auto-Mitigation'],
   ];
   return `
     <div class="ng-modal-backdrop" data-action="shortcuts-close" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">

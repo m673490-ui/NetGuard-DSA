@@ -1,4 +1,5 @@
 import { exportTrafficToCsv } from '../core/csv.js';
+import { downloadBinaryFile, exportTrafficToPcap, parsePcapBuffer } from '../core/pcap.js';
 import { DEFAULT_SIMULATION_CONFIGS } from '../core/simulator.js';
 import { downloadTextFile, esc, icon } from '../dom.js';
 import { store } from '../state.js';
@@ -98,6 +99,83 @@ function renderCurrentNetworkTab() {
           <span class="font-mono text-11 text-subtle">Probing every 4s</span>
         </div>
         ${renderRttSparkline(net.rttHistory)}
+      </div>
+
+      <div class="card stack-sm">
+        <div class="flex-between">
+          <div class="inline-row" style="align-items:flex-start;flex:1;min-width:220px">
+            ${icon('gauge', 'ng-icon text-sky')}
+            <div>
+              <div class="text-sm font-semibold text-primary">Current Network Throughput &amp; Speed Test</div>
+              <p class="text-xs text-subtle" style="margin-top:2px">
+                Executes real HTTP probes against <code>/api/network/speedtest</code> (256 KB download, 128 KB upload, 4 RTT samples) to measure real throughput, jitter, and loss.
+              </p>
+            </div>
+          </div>
+          <button type="button" class="btn btn-primary" data-action="live-run-speedtest" ${store.speedTest.running ? 'disabled' : ''}>
+            ${icon('gauge', 'ng-icon ng-icon-sm')}
+            <span>${store.speedTest.running ? 'Testing...' : 'Run Speed Test'}</span>
+          </button>
+        </div>
+
+        ${store.speedTest.error ? `<div class="alert-error" style="margin-bottom:0">${esc(store.speedTest.error)}</div>` : ''}
+
+        <div class="speed-stat-grid">
+          <div class="inset-box">
+            <div class="kpi-label">Download</div>
+            <div class="font-mono text-2xl font-bold text-sky">${store.speedTest.downloadMbps !== null ? `${store.speedTest.downloadMbps}` : '--'} <span class="text-xs text-subtle">Mbps</span></div>
+          </div>
+          <div class="inset-box">
+            <div class="kpi-label">Upload</div>
+            <div class="font-mono text-2xl font-bold text-emerald">${store.speedTest.uploadMbps !== null ? `${store.speedTest.uploadMbps}` : '--'} <span class="text-xs text-subtle">Mbps</span></div>
+          </div>
+          <div class="inset-box">
+            <div class="kpi-label">Avg RTT</div>
+            <div class="font-mono text-2xl font-bold text-primary">${store.speedTest.avgRttMs !== null ? `${store.speedTest.avgRttMs}` : '--'} <span class="text-xs text-subtle">ms</span></div>
+          </div>
+          <div class="inset-box">
+            <div class="kpi-label">Jitter</div>
+            <div class="font-mono text-2xl font-bold text-amber">${store.speedTest.jitterMs !== null ? `${store.speedTest.jitterMs}` : '--'} <span class="text-xs text-subtle">ms</span></div>
+          </div>
+          <div class="inset-box">
+            <div class="kpi-label">Packet Loss</div>
+            <div class="font-mono text-2xl font-bold ${store.speedTest.lossPct > 0 ? 'text-rose' : 'text-emerald'}">${store.speedTest.lossPct !== null ? `${store.speedTest.lossPct}%` : '--'}</div>
+          </div>
+        </div>
+
+        ${
+          store.speedTest.history && store.speedTest.history.length > 0
+            ? `<div class="table-wrap">
+                <table class="ng-table compact">
+                  <thead>
+                    <tr>
+                      <th>Time</th>
+                      <th class="text-right">Download</th>
+                      <th class="text-right">Upload</th>
+                      <th class="text-right">RTT</th>
+                      <th class="text-right">Jitter</th>
+                      <th class="text-right">Loss</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    ${store.speedTest.history
+                      .map(
+                        (h) => `
+                      <tr>
+                        <td class="font-mono text-subtle whitespace-nowrap">${esc(new Date(h.timestamp).toLocaleTimeString())}</td>
+                        <td class="font-mono text-right text-sky">${h.downloadMbps} Mbps</td>
+                        <td class="font-mono text-right text-emerald">${h.uploadMbps} Mbps</td>
+                        <td class="font-mono text-right">${h.avgRttMs ?? '--'} ms</td>
+                        <td class="font-mono text-right">${h.jitterMs} ms</td>
+                        <td class="font-mono text-right ${h.lossPct > 0 ? 'text-rose' : 'text-emerald'}">${h.lossPct}%</td>
+                      </tr>`
+                      )
+                      .join('')}
+                  </tbody>
+                </table>
+              </div>`
+            : ''
+        }
       </div>
 
       <div class="card" style="padding:0;overflow:hidden">
@@ -263,6 +341,7 @@ export function renderLiveMonitoringPage() {
       </div>
 
       ${captureSaveNotice ? `<div class="alert-success" role="status" style="margin-bottom:0">${esc(captureSaveNotice)}</div>` : ''}
+      ${store.pcapNotice ? `<div class="alert-success" role="status" style="margin-bottom:0">${esc(store.pcapNotice)}</div>` : ''}
 
       <div class="card stack-sm">
         <div class="toolbar">
@@ -304,6 +383,17 @@ export function renderLiveMonitoringPage() {
               ${icon('download', 'ng-icon ng-icon-sm')}
               <span>Export CSV</span>
             </button>
+
+            <button type="button" class="btn" data-action="live-export-pcap">
+              ${icon('download', 'ng-icon ng-icon-sm')}
+              <span>Export PCAP</span>
+            </button>
+
+            <label class="btn" style="cursor:pointer">
+              ${icon('upload', 'ng-icon ng-icon-sm')}
+              <span>Import .pcap</span>
+              <input id="ng-live-pcap-file" type="file" accept=".pcap" class="sr-only" />
+            </label>
           </div>
         </div>
 
@@ -405,6 +495,10 @@ export function bindLiveMonitoringPage(root) {
 
   root.querySelector('[data-action="live-probe-now"]')?.addEventListener('click', () => {
     void store.probeCurrentNetworkNow();
+  });
+
+  root.querySelector('[data-action="live-run-speedtest"]')?.addEventListener('click', () => {
+    void store.runCurrentNetworkSpeedTest();
   });
 
   const spikeSelect = root.querySelector('#ng-live-spike-kind');
@@ -525,6 +619,33 @@ export function bindLiveMonitoringPage(root) {
   if (expBtn) {
     expBtn.addEventListener('click', () => {
       downloadTextFile(exportTrafficToCsv(store.records), 'netguard-live-traffic.csv', 'text/csv;charset=utf-8;');
+    });
+  }
+
+  root.querySelector('[data-action="live-export-pcap"]')?.addEventListener('click', () => {
+    downloadBinaryFile(exportTrafficToPcap(store.records), 'netguard-live-traffic.pcap');
+  });
+
+  const pcapInput = root.querySelector('#ng-live-pcap-file');
+  if (pcapInput) {
+    pcapInput.addEventListener('change', async () => {
+      const f = pcapInput.files?.[0];
+      if (!f) return;
+      try {
+        const buf = await f.arrayBuffer();
+        const res = parsePcapBuffer(buf);
+        if (!res.ok) {
+          store.pcapNotice = `PCAP import failed: ${res.error}`;
+          store.notify();
+          return;
+        }
+        store.ingestRecords(res.records, `PCAP:${f.name}`);
+        store.pcapNotice = `Imported ${res.records.length} packet(s) from ${f.name}${res.skipped ? ` (${res.skipped} skipped)` : ''}.`;
+        store.notify();
+      } catch {
+        store.pcapNotice = 'Could not read the selected .pcap file.';
+        store.notify();
+      }
     });
   }
 

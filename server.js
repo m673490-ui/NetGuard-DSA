@@ -637,6 +637,31 @@ app.delete('/api/firewall/blocked/:id', requireAuth, requireAnalystOrAdmin, asyn
   }
 });
 
+// ---------- Current Network Speed Test (Bounded, Stateless) ----------
+const SPEEDTEST_MAX_DOWNLOAD = 512 * 1024;
+const SPEEDTEST_MAX_UPLOAD = 1024 * 1024;
+const SPEEDTEST_CHUNK = Buffer.alloc(SPEEDTEST_MAX_DOWNLOAD, 0x4e);
+
+app.get('/api/network/speedtest/download', (req, res) => {
+  const requested = Number(req.query.bytes) || 262144;
+  const size = Math.max(16384, Math.min(SPEEDTEST_MAX_DOWNLOAD, Math.floor(requested)));
+  res.setHeader('Content-Type', 'application/octet-stream');
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('X-Payload-Bytes', String(size));
+  res.send(SPEEDTEST_CHUNK.subarray(0, size));
+});
+
+app.post('/api/network/speedtest/upload', express.raw({ type: '*/*', limit: '1mb' }), (req, res) => {
+  const t0 = Date.now();
+  const receivedBytes = Buffer.isBuffer(req.body) ? req.body.byteLength : 0;
+  if (receivedBytes > SPEEDTEST_MAX_UPLOAD) {
+    res.status(413).json({ error: 'Upload probe exceeds 1 MB limit.' });
+    return;
+  }
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.json({ receivedBytes, serverTimeMs: Math.max(0, Date.now() - t0) });
+});
+
 // ---------- Dev / Production Static Serving ----------
 async function startServer() {
   if (!isProduction) {

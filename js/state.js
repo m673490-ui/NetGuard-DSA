@@ -247,6 +247,87 @@ class NetGuardStore {
     };
     this._netProbeTimer = null;
 
+    // Speed Test Results (bounded real HTTP transfers)
+    this.speedTest = {
+      running: false,
+      downloadMbps: null,
+      uploadMbps: null,
+      avgRttMs: null,
+      jitterMs: null,
+      lossPct: null,
+      lastRunAt: null,
+      error: null,
+      history: [],
+    };
+
+    // Traffic Playback / Time-Scrubber
+    this.playback = {
+      source: 'buffer', // 'buffer' | 'sql:<id>'
+      sessionLabel: 'Current Live Capture Buffer',
+      records: [],
+      index: 0,
+      playing: false,
+      speed: 1,
+      loading: false,
+    };
+    this._playbackTimer = null;
+
+    // Automated Multi-Stage Attack Demo (Presentation Mode)
+    this.presentation = {
+      active: false,
+      paused: false,
+      stageIndex: 0,
+      autoAdvanceSec: 8,
+      autoBlock: true,
+      countdown: 0,
+      log: [],
+      actedIp: null,
+      baselineHealth: null,
+    };
+    this._presentationTimer = null;
+
+    // Auto-Mitigation Threshold Rules
+    const savedMitRules = readJson('netguard_mitigation_rules_v1', null);
+    this.mitigationRules = Array.isArray(savedMitRules)
+      ? savedMitRules
+      : [
+          {
+            id: 'MIT-01',
+            name: 'High Packet Rate Guard',
+            enabled: true,
+            metric: 'source_pps',
+            threshold: 18,
+            mode: 'recommend', // 'recommend' | 'auto_block'
+            ttlMinutes: 15,
+            severity: 'Critical',
+          },
+          {
+            id: 'MIT-02',
+            name: 'SYN Flood Auto-Defense',
+            enabled: true,
+            metric: 'syn_burst',
+            threshold: 8,
+            mode: 'recommend',
+            ttlMinutes: 30,
+            severity: 'Critical',
+          },
+          {
+            id: 'MIT-03',
+            name: 'Port Scan Recon Containment',
+            enabled: true,
+            metric: 'dst_ports',
+            threshold: 6,
+            mode: 'recommend',
+            ttlMinutes: 15,
+            severity: 'High',
+          },
+        ];
+    this.pendingMitigations = [];
+    this.activeAutoBlocks = [];
+    this.mitigationLog = [];
+    this.pcapNotice = null;
+    this.topoAnimateFlows = true;
+
     // Simulator
     this.simConfig = { ...DEFAULT_SIMULATION_CONFIGS['SYN Flood'] };
     this.simState = 'idle';
@@ -379,6 +460,17 @@ class NetGuardStore {
     this.activePage = page;
     this.mobileMenuOpen = false;
     this.notifOpen = false;
+    if (page === 'traffic-playback' && this.playback.records.length === 0 && this.records.length > 0 && !this.playback.loading) {
+      const snap = this.records.slice();
+      this.playback = {
+        ...this.playback,
+        source: 'buffer',
+        sessionLabel: `Live Buffer Snapshot (${snap.length} pkts)`,
+        records: snap,
+        index: 0,
+        playing: false,
+      };
+    }
     this.notify();
   }
 
@@ -862,6 +954,496 @@ class NetGuardStore {
     }
   }
 
+  // ---------- Current Network Throughput & Jitter Speed Test ----------
+  async runCurrentNetworkSpeedTest() {
+    if (this.speedTest.running) return;
+    this.speedTest = { ...this.speedTest, running: true, error: null };
+    this.notify();
+
+    try {
+      // 1) 4-sample RTT & Jitter / Loss probe
+      const rtts = [];
+      let failures = 0;
+      for (let i = 0; i < 4; i++) {
+        try {
+          const t0 = performance.now();
+          const r = await fetch(`/api/auth/bootstrap-status?_st=${Date.now()}_${i}`, { cache: 'no-store' });
+          if (r.ok) rtts.push(Math.max(1, performance.now() - t0));
+          else failures++;
+        } catch {
+          failures++;
+        }
+      }
+      const avgRttMs = rtts.length > 0 ? Math.round(rtts.reduce((s, v) => s + v, 0) / rtts.length) : null;
+      let jitterMs = 0;
+      if (rtts.length > 1) {
+        let sumDiff = 0;
+        for (let i = 1; i < rtts.length; i++) sumDiff += Math.abs(rtts[i] - rtts[i - 1]);
+        jitterMs = Number((sumDiff / (rtts.length - 1)).toFixed(1));
+      }
+      const lossPct = Math.round((failures / 4) * 100);
+
+      // 2) Download probe (256 KB binary stream)
+      const dlBytes = 256 * 1024;
+      const dlStart = performance.now();
+      const dlRes = await fetch(`/api/network/speedtest/download?bytes=${dlBytes}&_t=${Date.now()}`, { cache: 'no-store' });
+      const dlBuf = await dlRes.arrayBuffer();
+      const dlSec = Math.max(0.005, (performance.now() - dlStart) / 1000);
+      const downloadMbps = Number(((dlBuf.byteLength * 8) / dlSec / 1_000_000).toFixed(2));
+
+      // 3) Upload probe (128 KB binary payload)
+      const ulPayload = new Uint8Array(128 * 1024);
+      const ulStart = performance.now();
+      const ulRes = await fetch('/api/network/speedtest/upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: ulPayload,
+      });
+      if (!ulRes.ok) throw new Error('Upload speed test endpoint returned an error.');
+      const ulSec = Math.max(0.005, (performance.now() - ulStart) / 1000);
+      const uploadMbps = Number(((ulPayload.byteLength * 8) / ulSec / 1_000_000).toFixed(2));
+
+      const entry = {
+        timestamp: Date.now(),
+        downloadMbps,
+        uploadMbps,
+        avgRttMs,
+        jitterMs,
+        lossPct,
+      };
+      this.speedTest = {
+        running: false,
+        downloadMbps,
+        uploadMbps,
+        avgRttMs,
+        jitterMs,
+        lossPct,
+        lastRunAt: entry.timestamp,
+        error: null,
+        history: [entry, ...(this.speedTest.history || []).slice(0, 7)],
+      };
+    } catch (err) {
+      this.speedTest = {
+        ...this.speedTest,
+        running: false,
+        error: err instanceof Error ? err.message : 'Speed test failed.',
+      };
+    }
+    this.notify();
+  }
+
+  // ---------- Traffic Playback / Time-Scrubber ----------
+  _stopPlaybackTimer() {
+    if (this._playbackTimer) {
+      window.clearInterval(this._playbackTimer);
+      this._playbackTimer = null;
+    }
+  }
+
+  async loadPlaybackSource(sourceKey = 'buffer') {
+    this._stopPlaybackTimer();
+    if (sourceKey === 'buffer') {
+      const snap = this.records.slice();
+      this.playback = {
+        source: 'buffer',
+        sessionLabel: `Live Buffer Snapshot (${snap.length} pkts)`,
+        records: snap,
+        index: snap.length > 0 ? 0 : 0,
+        playing: false,
+        speed: this.playback.speed || 1,
+        loading: false,
+      };
+      this.notify();
+      return;
+    }
+    if (sourceKey.startsWith('sql:')) {
+      const sid = Number(sourceKey.slice(4));
+      this.playback = { ...this.playback, source: sourceKey, playing: false, loading: true };
+      this.notify();
+      const rows = await this.fetchCaptureRecords(sid);
+      const meta = this.savedCaptures.find((c) => Number(c.id) === sid);
+      this.playback = {
+        source: sourceKey,
+        sessionLabel: meta ? `SQL #${sid} · ${meta.scenarioName}` : `SQL Session #${sid}`,
+        records: rows,
+        index: 0,
+        playing: false,
+        speed: this.playback.speed || 1,
+        loading: false,
+      };
+      this.notify();
+    }
+  }
+
+  setPlaybackIndex(idx) {
+    const max = Math.max(0, this.playback.records.length - 1);
+    const clamped = Math.max(0, Math.min(max, Math.floor(Number(idx) || 0)));
+    this.playback = { ...this.playback, index: clamped };
+    this.notify();
+  }
+
+  stepPlayback(delta = 1) {
+    this.setPlaybackIndex(this.playback.index + delta);
+  }
+
+  setPlaybackSpeed(speed) {
+    const clean = [1, 2, 5].includes(Number(speed)) ? Number(speed) : 1;
+    this.playback = { ...this.playback, speed: clean };
+    if (this.playback.playing) {
+      this._startPlaybackTimer();
+    }
+    this.notify();
+  }
+
+  _startPlaybackTimer() {
+    this._stopPlaybackTimer();
+    const intervalMs = Math.max(90, Math.round(450 / Math.max(1, this.playback.speed || 1)));
+    this._playbackTimer = window.setInterval(() => {
+      if (!this.playback.playing) {
+        this._stopPlaybackTimer();
+        return;
+      }
+      const max = this.playback.records.length - 1;
+      if (this.playback.index >= max) {
+        this.playback = { ...this.playback, playing: false };
+        this._stopPlaybackTimer();
+        this.notify();
+        return;
+      }
+      this.playback = { ...this.playback, index: Math.min(max, this.playback.index + 1) };
+      this.notify();
+    }, intervalMs);
+  }
+
+  togglePlayback() {
+    if (this.playback.records.length === 0) return;
+    if (this.playback.playing) {
+      this._stopPlaybackTimer();
+      this.playback = { ...this.playback, playing: false };
+    } else {
+      const resetIdx = this.playback.index >= this.playback.records.length - 1 ? 0 : this.playback.index;
+      this.playback = { ...this.playback, index: resetIdx, playing: true };
+      this._startPlaybackTimer();
+    }
+    this.notify();
+  }
+
+  stopPlayback() {
+    this._stopPlaybackTimer();
+    this.playback = { ...this.playback, playing: false, index: 0 };
+    this.notify();
+  }
+
+  // ---------- Automated Multi-Stage Attack Demo (Presentation Mode) ----------
+  _stopPresentationTimer() {
+    if (this._presentationTimer) {
+      window.clearInterval(this._presentationTimer);
+      this._presentationTimer = null;
+    }
+  }
+
+  _applyPresentationStage(idx) {
+    const clamped = Math.max(0, Math.min(4, idx));
+    const ts = new Date().toLocaleTimeString([], { hour12: false });
+    const log = [...this.presentation.log];
+    const pushLog = (msg) => log.unshift({ ts, msg });
+
+    this.presentation = {
+      ...this.presentation,
+      stageIndex: clamped,
+      countdown: this.presentation.autoAdvanceSec,
+      log: log.slice(0, 14),
+    };
+
+    if (clamped === 0) {
+      this.calmTrafficSpike();
+      this.presentation.baselineHealth = this.networkHealth.score;
+      pushLog('Stage 1: Normal campus baseline steady across 28 dual-stack devices.');
+    } else if (clamped === 1) {
+      const scanCfg = { ...DEFAULT_SIMULATION_CONFIGS['Port Scan'], packetCount: 30, packetsPerSecond: 20 };
+      pushLog('Stage 2: Reconnaissance port scan initiated from 198.51.100.88.');
+      this.presentation.actedIp = scanCfg.sourceIp;
+      try {
+        this.startSimulation(scanCfg);
+      } catch {
+        const batch = Array.from({ length: 18 }, (_, i) => generateSimulationPacket(scanCfg, i, Date.now()));
+        this.ingestRecords(batch, 'SimulatorStream');
+      }
+    } else if (clamped === 2) {
+      pushLog('Stage 3: High-volume SYN Flood burst from 203.0.113.45 -> 10.0.1.10!');
+      this.presentation.actedIp = '203.0.113.45';
+      this.triggerTrafficSpike('SYN Flood');
+    } else if (clamped === 3) {
+      const targetIp = this.presentation.actedIp || '203.0.113.45';
+      const canWrite = this.currentUser?.role === 'Admin' || this.currentUser?.role === 'Analyst';
+      if (this.presentation.autoBlock && canWrite) {
+        void this.blockIp({
+          ipOrCidr: targetIp,
+          direction: 'Inbound',
+          severity: 'Critical',
+          reason: 'Presentation Mode auto-containment (Stage 4)',
+        });
+        this.mitigationLog = [
+          { ts: Date.now(), action: 'AUTO-BLOCK', ip: targetIp, rule: 'Presentation Mode Stage 4' },
+          ...this.mitigationLog.slice(0, 29),
+        ];
+        pushLog(`Stage 4: Firewall rule added to DROP inbound traffic from ${targetIp}.`);
+      } else {
+        pushLog(`Stage 4: Containment recommended for ${targetIp} (read-only role or auto-block off).`);
+      }
+    } else if (clamped === 4) {
+      this.calmTrafficSpike();
+      pushLog('Stage 5: Attack mitigated — network traffic returning to normal baseline.');
+    }
+
+    this.presentation = { ...this.presentation, log: log.slice(0, 14) };
+    this.notify();
+  }
+
+  _startPresentationTimer() {
+    this._stopPresentationTimer();
+    this._presentationTimer = window.setInterval(() => {
+      if (!this.presentation.active || this.presentation.paused) return;
+      if (this.presentation.countdown > 1) {
+        this.presentation = { ...this.presentation, countdown: this.presentation.countdown - 1 };
+        this.notify();
+        return;
+      }
+      if (this.presentation.stageIndex >= 4) {
+        this.presentation = { ...this.presentation, active: false, paused: false, countdown: 0 };
+        this._stopPresentationTimer();
+        this.notify();
+        return;
+      }
+      this._applyPresentationStage(this.presentation.stageIndex + 1);
+    }, 1000);
+  }
+
+  startPresentation() {
+    this.presentation = {
+      ...this.presentation,
+      active: true,
+      paused: false,
+      stageIndex: 0,
+      countdown: this.presentation.autoAdvanceSec,
+      log: [],
+    };
+    this._applyPresentationStage(0);
+    this._startPresentationTimer();
+  }
+
+  pausePresentation() {
+    this.presentation = { ...this.presentation, paused: !this.presentation.paused };
+    this.notify();
+  }
+
+  nextPresentationStage() {
+    if (this.presentation.stageIndex < 4) {
+      this._applyPresentationStage(this.presentation.stageIndex + 1);
+    } else {
+      this.stopPresentation();
+    }
+  }
+
+  prevPresentationStage() {
+    if (this.presentation.stageIndex > 0) {
+      this._applyPresentationStage(this.presentation.stageIndex - 1);
+    }
+  }
+
+  stopPresentation() {
+    this._stopPresentationTimer();
+    this.calmTrafficSpike();
+    this.presentation = { ...this.presentation, active: false, paused: false, countdown: 0 };
+    this.notify();
+  }
+
+  // ---------- Auto-Mitigation Threshold Rules ----------
+  updateMitigationRule(id, patch) {
+    if (this.currentUser?.role !== 'Admin' && this.currentUser?.role !== 'Analyst') return;
+    this.mitigationRules = this.mitigationRules.map((r) => (r.id === id ? { ...r, ...patch } : r));
+    writeJson('netguard_mitigation_rules_v1', this.mitigationRules);
+    this.notify();
+  }
+
+  expireAutoBlocks() {
+    const now = Date.now();
+    const expired = this.activeAutoBlocks.filter((b) => b.expiresAt <= now);
+    if (expired.length === 0) return;
+    this.activeAutoBlocks = this.activeAutoBlocks.filter((b) => b.expiresAt > now);
+    for (const ex of expired) {
+      this.mitigationLog = [
+        { ts: now, action: 'TTL EXPIRED', ip: ex.ip, rule: ex.ruleName },
+        ...this.mitigationLog.slice(0, 29),
+      ];
+      if (ex.firewallId && (this.currentUser?.role === 'Admin' || this.currentUser?.role === 'Analyst')) {
+        void this.removeBlockedIp(ex.firewallId);
+      }
+    }
+  }
+
+  evaluateAutoMitigation(newRecords) {
+    this.expireAutoBlocks();
+    if (!Array.isArray(newRecords) || newRecords.length === 0) return;
+    const now = Date.now();
+    const windowRecs = this.records.slice(-120).filter((r) => now - r.timestamp <= 15_000 || r.label === 'Anomalous');
+
+    const bySource = new Map();
+    const synBySource = new Map();
+    const portsBySource = new Map();
+    for (const r of windowRecs) {
+      bySource.set(r.sourceIp, (bySource.get(r.sourceIp) || 0) + 1);
+      if (r.tcpFlags?.syn && !r.tcpFlags?.ack) {
+        synBySource.set(r.sourceIp, (synBySource.get(r.sourceIp) || 0) + 1);
+      }
+      const pSet = portsBySource.get(r.sourceIp) || new Set();
+      pSet.add(r.destinationPort);
+      portsBySource.set(r.sourceIp, pSet);
+    }
+
+    const alreadyPendingOrBlocked = new Set([
+      ...this.pendingMitigations.map((p) => `${p.ruleId}|${p.ip}`),
+      ...this.activeAutoBlocks.map((b) => `${b.ruleId}|${b.ip}`),
+    ]);
+
+    for (const rule of this.mitigationRules) {
+      if (!rule.enabled) continue;
+      let offendingIp = null;
+      let observed = 0;
+
+      if (rule.metric === 'source_pps') {
+        for (const [ip, cnt] of bySource.entries()) {
+          if (cnt >= rule.threshold && cnt > observed) {
+            offendingIp = ip;
+            observed = cnt;
+          }
+        }
+      } else if (rule.metric === 'syn_burst') {
+        for (const [ip, cnt] of synBySource.entries()) {
+          if (cnt >= rule.threshold && cnt > observed) {
+            offendingIp = ip;
+            observed = cnt;
+          }
+        }
+      } else if (rule.metric === 'dst_ports') {
+        for (const [ip, pSet] of portsBySource.entries()) {
+          if (pSet.size >= rule.threshold && pSet.size > observed) {
+            offendingIp = ip;
+            observed = pSet.size;
+          }
+        }
+      }
+
+      if (!offendingIp) continue;
+      const dedupeKey = `${rule.id}|${offendingIp}`;
+      if (alreadyPendingOrBlocked.has(dedupeKey)) continue;
+      // Don't auto-block internal gateways/servers
+      if (offendingIp === '10.0.1.1' || offendingIp === '10.0.1.254' || offendingIp === '10.0.1.10') continue;
+
+      alreadyPendingOrBlocked.add(dedupeKey);
+      if (rule.mode === 'auto_block' && (this.currentUser?.role === 'Admin' || this.currentUser?.role === 'Analyst')) {
+        const expiresAt = now + Math.max(1, Number(rule.ttlMinutes) || 15) * 60_000;
+        const autoItem = {
+          id: `ab-${now}-${Math.random().toString(36).slice(2, 6)}`,
+          ruleId: rule.id,
+          ruleName: rule.name,
+          ip: offendingIp,
+          observed,
+          threshold: rule.threshold,
+          expiresAt,
+          firewallId: null,
+        };
+        this.activeAutoBlocks = [autoItem, ...this.activeAutoBlocks.slice(0, 19)];
+        this.mitigationLog = [
+          { ts: now, action: 'AUTO-BLOCK', ip: offendingIp, rule: `${rule.name} (${observed} >= ${rule.threshold})` },
+          ...this.mitigationLog.slice(0, 29),
+        ];
+        void this.blockIp({
+          ipOrCidr: offendingIp,
+          direction: 'Inbound',
+          severity: rule.severity,
+          reason: `Auto-mitigation: ${rule.name} (${observed} >= ${rule.threshold})`,
+        }).then((res) => {
+          if (res?.ok && res.entry?.id) {
+            this.activeAutoBlocks = this.activeAutoBlocks.map((b) =>
+              b.id === autoItem.id ? { ...b, firewallId: res.entry.id } : b
+            );
+          }
+        });
+      } else {
+        this.pendingMitigations = [
+          {
+            id: `pm-${now}-${Math.random().toString(36).slice(2, 6)}`,
+            ruleId: rule.id,
+            ruleName: rule.name,
+            ip: offendingIp,
+            metric: rule.metric,
+            observed,
+            threshold: rule.threshold,
+            ttlMinutes: rule.ttlMinutes,
+            severity: rule.severity,
+            createdAt: now,
+          },
+          ...this.pendingMitigations.slice(0, 19),
+        ];
+        this.mitigationLog = [
+          { ts: now, action: 'RECOMMENDED', ip: offendingIp, rule: `${rule.name} (${observed} >= ${rule.threshold})` },
+          ...this.mitigationLog.slice(0, 29),
+        ];
+      }
+    }
+  }
+
+  async approvePendingMitigation(pendingId) {
+    if (this.currentUser?.role !== 'Admin' && this.currentUser?.role !== 'Analyst') return;
+    const item = this.pendingMitigations.find((p) => p.id === pendingId);
+    if (!item) return;
+    this.pendingMitigations = this.pendingMitigations.filter((p) => p.id !== pendingId);
+    const res = await this.blockIp({
+      ipOrCidr: item.ip,
+      direction: 'Inbound',
+      severity: item.severity,
+      reason: `Approved auto-mitigation: ${item.ruleName} (${item.observed} >= ${item.threshold})`,
+    });
+    const expiresAt = Date.now() + Math.max(1, Number(item.ttlMinutes) || 15) * 60_000;
+    this.activeAutoBlocks = [
+      {
+        id: `ab-${Date.now()}`,
+        ruleId: item.ruleId,
+        ruleName: item.ruleName,
+        ip: item.ip,
+        observed: item.observed,
+        threshold: item.threshold,
+        expiresAt,
+        firewallId: res?.entry?.id || null,
+      },
+      ...this.activeAutoBlocks.slice(0, 19),
+    ];
+    this.mitigationLog = [
+      { ts: Date.now(), action: 'APPROVED & BLOCKED', ip: item.ip, rule: item.ruleName },
+      ...this.mitigationLog.slice(0, 29),
+    ];
+    this._showLiveToast(`Approved temporary block on ${item.ip} (${item.ttlMinutes}m)`);
+    this.notify();
+  }
+
+  dismissPendingMitigation(pendingId) {
+    const item = this.pendingMitigations.find((p) => p.id === pendingId);
+    this.pendingMitigations = this.pendingMitigations.filter((p) => p.id !== pendingId);
+    if (item) {
+      this.mitigationLog = [
+        { ts: Date.now(), action: 'DISMISSED', ip: item.ip, rule: item.ruleName },
+        ...this.mitigationLog.slice(0, 29),
+      ];
+    }
+    this.notify();
+  }
+
+  toggleTopoAnimateFlows() {
+    this.topoAnimateFlows = !this.topoAnimateFlows;
+    this.notify();
+  }
+
   async signInWithGoogleSql() {
     try {
       const { idToken } = await signInWithGooglePopup();
@@ -1059,6 +1641,8 @@ class NetGuardStore {
     this._stopAdminPoll();
     this._stopLiveTelemetry();
     this._stopCurrentNetworkProbe();
+    this._stopPlaybackTimer();
+    this._stopPresentationTimer();
     this._disconnectSse();
     this.spikeAlert = null;
     if (this.authModeSource === 'sql' && this.sessionToken) {
@@ -1672,6 +2256,7 @@ class NetGuardStore {
       );
     }
     this._recomputeIntelligence();
+    this.evaluateAutoMitigation(newRecords);
     if (!options.silent) {
       this.notify();
     }
