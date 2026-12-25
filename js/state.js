@@ -247,18 +247,28 @@ class NetGuardStore {
     };
     this._netProbeTimer = null;
 
-    // Speed Test Results (bounded real HTTP transfers)
+    // Speed Test Results (bounded real HTTP transfers with live streaming)
+    const savedSpeedHist = readJson('netguard_speedtest_history_v1', []);
     this.speedTest = {
       running: false,
+      phase: 'idle', // 'idle' | 'ping' | 'download' | 'upload' | 'done' | 'error'
+      progress: 0,
+      liveMbps: 0,
       downloadMbps: null,
       uploadMbps: null,
       avgRttMs: null,
+      minRttMs: null,
+      maxRttMs: null,
       jitterMs: null,
       lossPct: null,
+      profileSize: '512k', // '256k' | '512k' | '2m'
+      autoIntervalSec: 0,
+      samples: [],
       lastRunAt: null,
       error: null,
-      history: [],
+      history: Array.isArray(savedSpeedHist) ? savedSpeedHist.slice(0, 15) : [],
     };
+    this._speedTestTimer = null;
 
     // Traffic Playback / Time-Scrubber
     this.playback = {
@@ -954,78 +964,211 @@ class NetGuardStore {
     }
   }
 
-  // ---------- Current Network Throughput & Jitter Speed Test ----------
+  // ---------- Current Network / WiFi Live Throughput & Jitter Speed Test ----------
+  _stopSpeedTestTimer() {
+    if (this._speedTestTimer) {
+      window.clearInterval(this._speedTestTimer);
+      this._speedTestTimer = null;
+    }
+  }
+
+  setSpeedTestProfile(profileSize) {
+    const clean = ['256k', '512k', '2m'].includes(profileSize) ? profileSize : '512k';
+    this.speedTest = { ...this.speedTest, profileSize: clean };
+    this.notify();
+  }
+
+  setSpeedTestAutoMonitor(sec) {
+    const clean = [0, 15, 30, 60].includes(Number(sec)) ? Number(sec) : 0;
+    this._stopSpeedTestTimer();
+    this.speedTest = { ...this.speedTest, autoIntervalSec: clean };
+    if (clean > 0 && this.currentUser) {
+      this._speedTestTimer = window.setInterval(() => {
+        if (!this.currentUser) {
+          this._stopSpeedTestTimer();
+          return;
+        }
+        if (!this.speedTest.running) void this.runCurrentNetworkSpeedTest();
+      }, clean * 1000);
+    }
+    this.notify();
+  }
+
+  clearSpeedTestHistory() {
+    this.speedTest = { ...this.speedTest, history: [] };
+    writeJson('netguard_speedtest_history_v1', []);
+    this.notify();
+  }
+
   async runCurrentNetworkSpeedTest() {
     if (this.speedTest.running) return;
-    this.speedTest = { ...this.speedTest, running: true, error: null };
+    const profile = this.speedTest.profileSize || '512k';
+    const dlPasses = profile === '2m' ? 4 : 1;
+    const dlChunkBytes = profile === '256k' ? 256 * 1024 : 512 * 1024;
+    const ulPasses = profile === '2m' ? 4 : profile === '512k' ? 2 : 1;
+    const ulChunkBytes = profile === '256k' ? 128 * 1024 : 256 * 1024;
+
+    const samples = [];
+    this.speedTest = {
+      ...this.speedTest,
+      running: true,
+      phase: 'ping',
+      progress: 4,
+      liveMbps: 0,
+      samples: [],
+      error: null,
+    };
     this.notify();
 
     try {
-      // 1) 4-sample RTT & Jitter / Loss probe
+      // 1) 8-sample RTT / Jitter / Packet Loss ping probe
+      const pingCount = 8;
       const rtts = [];
       let failures = 0;
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < pingCount; i++) {
         try {
           const t0 = performance.now();
-          const r = await fetch(`/api/auth/bootstrap-status?_st=${Date.now()}_${i}`, { cache: 'no-store' });
-          if (r.ok) rtts.push(Math.max(1, performance.now() - t0));
-          else failures++;
+          const r = await fetch(`/api/network/speedtest/ping?_st=${Date.now()}_${i}`, { cache: 'no-store' });
+          if (r.ok) {
+            rtts.push(Math.max(1, performance.now() - t0));
+          } else {
+            failures++;
+          }
         } catch {
           failures++;
         }
+        this.speedTest = {
+          ...this.speedTest,
+          progress: Math.round(4 + ((i + 1) / pingCount) * 20),
+          avgRttMs: rtts.length > 0 ? Math.round(rtts.reduce((s, v) => s + v, 0) / rtts.length) : null,
+          minRttMs: rtts.length > 0 ? Math.round(Math.min(...rtts)) : null,
+          maxRttMs: rtts.length > 0 ? Math.round(Math.max(...rtts)) : null,
+        };
+        this.notify();
       }
+
       const avgRttMs = rtts.length > 0 ? Math.round(rtts.reduce((s, v) => s + v, 0) / rtts.length) : null;
+      const minRttMs = rtts.length > 0 ? Math.round(Math.min(...rtts)) : null;
+      const maxRttMs = rtts.length > 0 ? Math.round(Math.max(...rtts)) : null;
       let jitterMs = 0;
       if (rtts.length > 1) {
         let sumDiff = 0;
         for (let i = 1; i < rtts.length; i++) sumDiff += Math.abs(rtts[i] - rtts[i - 1]);
         jitterMs = Number((sumDiff / (rtts.length - 1)).toFixed(1));
       }
-      const lossPct = Math.round((failures / 4) * 100);
+      const lossPct = Math.round((failures / pingCount) * 100);
 
-      // 2) Download probe (256 KB binary stream)
-      const dlBytes = 256 * 1024;
-      const dlStart = performance.now();
-      const dlRes = await fetch(`/api/network/speedtest/download?bytes=${dlBytes}&_t=${Date.now()}`, { cache: 'no-store' });
-      const dlBuf = await dlRes.arrayBuffer();
-      const dlSec = Math.max(0.005, (performance.now() - dlStart) / 1000);
-      const downloadMbps = Number(((dlBuf.byteLength * 8) / dlSec / 1_000_000).toFixed(2));
+      // 2) Live streaming Download measurement
+      this.speedTest = { ...this.speedTest, phase: 'download', avgRttMs, minRttMs, maxRttMs, jitterMs, lossPct, progress: 26 };
+      this.notify();
 
-      // 3) Upload probe (128 KB binary payload)
-      const ulPayload = new Uint8Array(128 * 1024);
-      const ulStart = performance.now();
-      const ulRes = await fetch('/api/network/speedtest/upload', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: ulPayload,
-      });
-      if (!ulRes.ok) throw new Error('Upload speed test endpoint returned an error.');
-      const ulSec = Math.max(0.005, (performance.now() - ulStart) / 1000);
-      const uploadMbps = Number(((ulPayload.byteLength * 8) / ulSec / 1_000_000).toFixed(2));
+      const dlStartAll = performance.now();
+      let totalDlBytes = 0;
+      let lastUiEmit = 0;
+      for (let p = 0; p < dlPasses; p++) {
+        const dlRes = await fetch(`/api/network/speedtest/download?bytes=${dlChunkBytes}&_t=${Date.now()}_${p}`, { cache: 'no-store' });
+        if (!dlRes.ok) throw new Error('Download speed test endpoint returned an error.');
+        if (dlRes.body && typeof dlRes.body.getReader === 'function') {
+          const reader = dlRes.body.getReader();
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            totalDlBytes += value ? value.byteLength : 0;
+            const nowP = performance.now();
+            const elapsedSec = Math.max(0.008, (nowP - dlStartAll) / 1000);
+            const liveMbps = Number(((totalDlBytes * 8) / elapsedSec / 1_000_000).toFixed(2));
+            if (nowP - lastUiEmit >= 45) {
+              samples.push({ phase: 'download', mbps: liveMbps, ts: Date.now() });
+              const prog = Math.min(64, Math.round(26 + (totalDlBytes / (dlPasses * dlChunkBytes)) * 38));
+              this.speedTest = { ...this.speedTest, liveMbps, downloadMbps: liveMbps, samples: samples.slice(-48), progress: prog };
+              this.notify();
+              lastUiEmit = nowP;
+            }
+          }
+        } else {
+          const buf = await dlRes.arrayBuffer();
+          totalDlBytes += buf.byteLength;
+          const elapsedSec = Math.max(0.008, (performance.now() - dlStartAll) / 1000);
+          const liveMbps = Number(((totalDlBytes * 8) / elapsedSec / 1_000_000).toFixed(2));
+          samples.push({ phase: 'download', mbps: liveMbps, ts: Date.now() });
+          this.speedTest = { ...this.speedTest, liveMbps, downloadMbps: liveMbps, samples: samples.slice(-48), progress: Math.round(26 + ((p + 1) / dlPasses) * 38) };
+          this.notify();
+        }
+      }
+      const dlSecAll = Math.max(0.008, (performance.now() - dlStartAll) / 1000);
+      const downloadMbps = Number(((totalDlBytes * 8) / dlSecAll / 1_000_000).toFixed(2));
+      samples.push({ phase: 'download', mbps: downloadMbps, ts: Date.now() });
 
+      // 3) Live progressive Upload measurement
+      this.speedTest = { ...this.speedTest, phase: 'upload', downloadMbps, liveMbps: 0, samples: samples.slice(-48), progress: 66 };
+      this.notify();
+
+      const ulPayload = new Uint8Array(ulChunkBytes);
+      const ulStartAll = performance.now();
+      let totalUlBytes = 0;
+      for (let p = 0; p < ulPasses; p++) {
+        const ulRes = await fetch(`/api/network/speedtest/upload?_p=${Date.now()}_${p}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: ulPayload,
+        });
+        if (!ulRes.ok) throw new Error('Upload speed test endpoint returned an error.');
+        totalUlBytes += ulPayload.byteLength;
+        const elapsedSec = Math.max(0.008, (performance.now() - ulStartAll) / 1000);
+        const liveMbps = Number(((totalUlBytes * 8) / elapsedSec / 1_000_000).toFixed(2));
+        samples.push({ phase: 'upload', mbps: liveMbps, ts: Date.now() });
+        this.speedTest = {
+          ...this.speedTest,
+          liveMbps,
+          uploadMbps: liveMbps,
+          samples: samples.slice(-48),
+          progress: Math.round(66 + ((p + 1) / ulPasses) * 32),
+        };
+        this.notify();
+      }
+      const ulSecAll = Math.max(0.008, (performance.now() - ulStartAll) / 1000);
+      const uploadMbps = Number(((totalUlBytes * 8) / ulSecAll / 1_000_000).toFixed(2));
+
+      const conn = typeof navigator !== 'undefined' ? (navigator.connection || navigator.mozConnection || navigator.webkitConnection || null) : null;
       const entry = {
         timestamp: Date.now(),
+        profile,
+        connection: conn?.type && conn.type !== 'unknown' ? conn.type : conn?.effectiveType || 'browser',
         downloadMbps,
         uploadMbps,
         avgRttMs,
+        minRttMs,
+        maxRttMs,
         jitterMs,
         lossPct,
       };
+      const nextHistory = [entry, ...(this.speedTest.history || []).slice(0, 14)];
+      writeJson('netguard_speedtest_history_v1', nextHistory);
+
       this.speedTest = {
+        ...this.speedTest,
         running: false,
+        phase: 'done',
+        progress: 100,
+        liveMbps: downloadMbps,
         downloadMbps,
         uploadMbps,
         avgRttMs,
+        minRttMs,
+        maxRttMs,
         jitterMs,
         lossPct,
+        samples: samples.slice(-48),
         lastRunAt: entry.timestamp,
         error: null,
-        history: [entry, ...(this.speedTest.history || []).slice(0, 7)],
+        history: nextHistory,
       };
     } catch (err) {
       this.speedTest = {
         ...this.speedTest,
         running: false,
+        phase: 'error',
+        progress: 0,
         error: err instanceof Error ? err.message : 'Speed test failed.',
       };
     }
@@ -1642,6 +1785,7 @@ class NetGuardStore {
     this._stopLiveTelemetry();
     this._stopCurrentNetworkProbe();
     this._stopPlaybackTimer();
+    this._stopSpeedTestTimer();
     this._stopPresentationTimer();
     this._disconnectSse();
     this.spikeAlert = null;

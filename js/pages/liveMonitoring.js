@@ -112,10 +112,15 @@ function renderCurrentNetworkTab() {
               </p>
             </div>
           </div>
-          <button type="button" class="btn btn-primary" data-action="live-run-speedtest" ${store.speedTest.running ? 'disabled' : ''}>
-            ${icon('gauge', 'ng-icon ng-icon-sm')}
-            <span>${store.speedTest.running ? 'Testing...' : 'Run Speed Test'}</span>
-          </button>
+          <div class="toolbar-group">
+            <button type="button" class="btn" data-action="live-open-speedtest">
+              <span>Full WiFi Speedometer</span>
+            </button>
+            <button type="button" class="btn btn-primary" data-action="live-run-speedtest" ${store.speedTest.running ? 'disabled' : ''}>
+              ${icon('gauge', 'ng-icon ng-icon-sm')}
+              <span>${store.speedTest.running ? 'Testing...' : 'Run Speed Test'}</span>
+            </button>
+          </div>
         </div>
 
         ${store.speedTest.error ? `<div class="alert-error" style="margin-bottom:0">${esc(store.speedTest.error)}</div>` : ''}
@@ -123,23 +128,28 @@ function renderCurrentNetworkTab() {
         <div class="speed-stat-grid">
           <div class="inset-box">
             <div class="kpi-label">Download</div>
-            <div class="font-mono text-2xl font-bold text-sky">${store.speedTest.downloadMbps !== null ? `${store.speedTest.downloadMbps}` : '--'} <span class="text-xs text-subtle">Mbps</span></div>
+            <div class="font-mono text-2xl font-bold text-sky tabular-nums" style="font-size:21px;margin-top:2px">${store.speedTest.downloadMbps !== null ? `${store.speedTest.downloadMbps}` : '--'}</div>
+            <div class="text-11 font-mono text-subtle">Mbps</div>
           </div>
           <div class="inset-box">
             <div class="kpi-label">Upload</div>
-            <div class="font-mono text-2xl font-bold text-emerald">${store.speedTest.uploadMbps !== null ? `${store.speedTest.uploadMbps}` : '--'} <span class="text-xs text-subtle">Mbps</span></div>
+            <div class="font-mono text-2xl font-bold text-emerald tabular-nums" style="font-size:21px;margin-top:2px">${store.speedTest.uploadMbps !== null ? `${store.speedTest.uploadMbps}` : '--'}</div>
+            <div class="text-11 font-mono text-subtle">Mbps</div>
           </div>
           <div class="inset-box">
             <div class="kpi-label">Avg RTT</div>
-            <div class="font-mono text-2xl font-bold text-primary">${store.speedTest.avgRttMs !== null ? `${store.speedTest.avgRttMs}` : '--'} <span class="text-xs text-subtle">ms</span></div>
+            <div class="font-mono text-2xl font-bold text-primary tabular-nums" style="font-size:21px;margin-top:2px">${store.speedTest.avgRttMs !== null ? `${store.speedTest.avgRttMs}` : '--'}</div>
+            <div class="text-11 font-mono text-subtle">ms</div>
           </div>
           <div class="inset-box">
             <div class="kpi-label">Jitter</div>
-            <div class="font-mono text-2xl font-bold text-amber">${store.speedTest.jitterMs !== null ? `${store.speedTest.jitterMs}` : '--'} <span class="text-xs text-subtle">ms</span></div>
+            <div class="font-mono text-2xl font-bold text-amber tabular-nums" style="font-size:21px;margin-top:2px">${store.speedTest.jitterMs !== null ? `${store.speedTest.jitterMs}` : '--'}</div>
+            <div class="text-11 font-mono text-subtle">ms</div>
           </div>
           <div class="inset-box">
             <div class="kpi-label">Packet Loss</div>
-            <div class="font-mono text-2xl font-bold ${store.speedTest.lossPct > 0 ? 'text-rose' : 'text-emerald'}">${store.speedTest.lossPct !== null ? `${store.speedTest.lossPct}%` : '--'}</div>
+            <div class="font-mono text-2xl font-bold tabular-nums ${store.speedTest.lossPct > 0 ? 'text-rose' : 'text-emerald'}" style="font-size:21px;margin-top:2px">${store.speedTest.lossPct !== null ? `${store.speedTest.lossPct}%` : '--'}</div>
+            <div class="text-11 font-mono text-subtle">8 probes</div>
           </div>
         </div>
 
@@ -499,6 +509,10 @@ export function bindLiveMonitoringPage(root) {
 
   root.querySelector('[data-action="live-run-speedtest"]')?.addEventListener('click', () => {
     void store.runCurrentNetworkSpeedTest();
+  });
+
+  root.querySelector('[data-action="live-open-speedtest"]')?.addEventListener('click', () => {
+    store.setActivePage('speed-test');
   });
 
   const spikeSelect = root.querySelector('#ng-live-spike-kind');

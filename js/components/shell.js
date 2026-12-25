@@ -4,6 +4,7 @@ import { store } from '../state.js';
 export const NAV_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
   { id: 'live-monitoring', label: 'Live Monitoring', icon: 'activity' },
+  { id: 'speed-test', label: 'WiFi & Speed Test', icon: 'gauge' },
   { id: 'traffic-analysis', label: 'Traffic Analysis', icon: 'chart' },
   { id: 'traffic-playback', label: 'Traffic Playback', icon: 'film' },
   { id: 'presentation-mode', label: 'Presentation Mode', icon: 'monitor' },
@@ -130,6 +131,7 @@ function renderShortcutsModal() {
     ['g then p', 'Jump to Presentation Mode'],
     ['g then r', 'Jump to Traffic Playback'],
     ['g then m', 'Jump to Auto-Mitigation'],
+    ['g then t', 'Jump to WiFi & Speed Test'],
   ];
   return `
     <div class="ng-modal-backdrop" data-action="shortcuts-close" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">

@@ -642,6 +642,11 @@ const SPEEDTEST_MAX_DOWNLOAD = 512 * 1024;
 const SPEEDTEST_MAX_UPLOAD = 1024 * 1024;
 const SPEEDTEST_CHUNK = Buffer.alloc(SPEEDTEST_MAX_DOWNLOAD, 0x4e);
 
+app.get('/api/network/speedtest/ping', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.json({ ok: true, ts: Date.now() });
+});
+
 app.get('/api/network/speedtest/download', (req, res) => {
   const requested = Number(req.query.bytes) || 262144;
   const size = Math.max(16384, Math.min(SPEEDTEST_MAX_DOWNLOAD, Math.floor(requested)));

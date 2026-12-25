@@ -364,6 +364,12 @@ api.MapDelete("/sessions/{id:long}", async (long id, int? actorUserId, bool? isA
 var speedTestPayload = new byte[512 * 1024];
 Array.Fill(speedTestPayload, (byte)0x4E);
 
+api.MapGet("/network/speedtest/ping", (HttpResponse res) =>
+{
+    res.Headers.CacheControl = "no-store, no-cache, must-revalidate";
+    return Results.Ok(new { ok = true, ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() });
+});
+
 api.MapGet("/network/speedtest/download", (int? bytes, HttpResponse res) =>
 {
     var size = Math.Clamp(bytes ?? 262144, 16384, speedTestPayload.Length);

@@ -11,6 +11,7 @@ import { bindPresentationModePage, renderPresentationModePage } from './pages/pr
 import { bindReportsHistoryPage, renderReportsHistoryPage } from './pages/reportsHistory.js';
 import { bindSettingsPage, renderSettingsPage } from './pages/settings.js';
 import { bindSimulationLabPage, renderSimulationLabPage } from './pages/simulationLab.js';
+import { bindSpeedTestPage, renderSpeedTestPage } from './pages/speedTest.js';
 import { bindThreatDetectionPage, renderThreatDetectionPage } from './pages/threatDetection.js';
 import { bindTrafficAnalysisPage, renderTrafficAnalysisPage } from './pages/trafficAnalysis.js';
 import { bindTrafficPlaybackPage, renderTrafficPlaybackPage } from './pages/trafficPlayback.js';
@@ -19,6 +20,7 @@ import { store } from './state.js';
 const PAGE_REGISTRY = {
   dashboard: { render: renderDashboardPage, bind: bindDashboardPage },
   'live-monitoring': { render: renderLiveMonitoringPage, bind: bindLiveMonitoringPage },
+  'speed-test': { render: renderSpeedTestPage, bind: bindSpeedTestPage },
   'traffic-analysis': { render: renderTrafficAnalysisPage, bind: bindTrafficAnalysisPage },
   'traffic-playback': { render: renderTrafficPlaybackPage, bind: bindTrafficPlaybackPage },
   'presentation-mode': { render: renderPresentationModePage, bind: bindPresentationModePage },
@@ -133,6 +135,7 @@ window.addEventListener('keydown', (e) => {
       p: 'presentation-mode',
       r: 'traffic-playback',
       m: 'auto-mitigation',
+      t: 'speed-test',
     };
     if (map[k]) store.setActivePage(map[k]);
     return;

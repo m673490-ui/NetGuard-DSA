@@ -307,6 +307,10 @@ export function renderDashboardPage() {
             ${icon('radio', 'ng-icon ng-icon-sm')}
             <span>Current Net</span>
           </button>
+          <button type="button" class="btn btn-outline-sky" data-action="dash-open-speedtest">
+            ${icon('gauge', 'ng-icon ng-icon-sm')}
+            <span>Speed Test</span>
+          </button>
         </div>
       </div>
 
@@ -458,6 +462,10 @@ export function bindDashboardPage(root) {
     store.ui.liveTab = 'network';
     store.setActivePage('live-monitoring');
     void store.probeCurrentNetworkNow();
+  });
+
+  root.querySelector('[data-action="dash-open-speedtest"]')?.addEventListener('click', () => {
+    store.setActivePage('speed-test');
   });
 
   const pauseBtn = root.querySelector('[data-action="dash-pause"]');
