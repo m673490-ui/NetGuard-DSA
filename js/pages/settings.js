@@ -25,6 +25,7 @@ function formatEventLabel(eventType) {
     user_unlocked: 'Account Unlocked',
     role_updated: 'Role Updated',
     user_rejected: 'Request Declined',
+    portal_mismatch: 'Wrong Portal Blocked',
   };
   return map[eventType] || String(eventType || 'Event').replace(/_/g, ' ');
 }
@@ -307,6 +308,7 @@ export function renderSettingsPage() {
                   <tr>
                     <th>Time</th>
                     <th>Account</th>
+                    <th>Portal</th>
                     <th>Event</th>
                     <th>Device</th>
                     <th>Details</th>
@@ -319,6 +321,7 @@ export function renderSettingsPage() {
                     <tr>
                       <td class="font-mono text-subtle whitespace-nowrap">${esc(formatShortTime(ev.createdAt))}</td>
                       <td class="font-mono text-primary">${esc(ev.actor)}</td>
+                      <td class="text-xs text-secondary whitespace-nowrap">${esc(ev.portal ? (ev.portal === 'admin' ? 'Admin' : 'Viewer') : '—')}</td>
                       <td class="text-secondary whitespace-nowrap">${esc(formatEventLabel(ev.eventType))}</td>
                       <td class="text-subtle whitespace-nowrap">${esc(ev.deviceInfo || '—')}</td>
                       <td class="text-muted">${esc(ev.details || '')}</td>

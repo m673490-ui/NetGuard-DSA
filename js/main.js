@@ -80,6 +80,21 @@ function renderApp() {
   restoreFocus(focusSnap);
 }
 
+function resolvePortalFromLocation() {
+  const hash = String(window.location.hash || '').toLowerCase();
+  const path = String(window.location.pathname || '').toLowerCase();
+  if (hash === '#/admin-login' || hash === '#admin-login' || path === '/admin-login') return 'admin';
+  if (hash === '#/viewer-login' || hash === '#viewer-login' || path === '/viewer-login') return 'viewer';
+  return 'choose';
+}
+
+store.ui.loginPortal = resolvePortalFromLocation();
+window.addEventListener('hashchange', () => {
+  if (!store.currentUser) {
+    store.setLoginPortal(resolvePortalFromLocation(), { updateHash: false });
+  }
+});
+
 store.subscribe(renderApp);
 renderApp();
 void store.checkBootstrapStatus();
@@ -146,10 +161,3 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// Optional `?autostart=1` convenience for sandbox evaluation previews
-try {
-  const params = new URLSearchParams(window.location.search);
-  if (params.get('autostart') === '1' && !store.currentUser) {
-    store.enterEvaluationSandbox('Admin');
-  }
-} catch {}

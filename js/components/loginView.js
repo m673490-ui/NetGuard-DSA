@@ -137,7 +137,17 @@ function updateConfirmMatchDom(root, pw, confirmPw) {
 
 export function renderLoginView() {
   const isSetup = store.needsInitialAdmin;
-  const mode = isSetup ? 'setup' : store.ui.loginMode === 'register' ? 'register' : 'login';
+  const portal = store.ui.loginPortal === 'admin' || store.ui.loginPortal === 'viewer' ? store.ui.loginPortal : 'choose';
+  const mode =
+    portal === 'admin'
+      ? isSetup
+        ? 'setup'
+        : 'login'
+      : isSetup
+        ? 'setup'
+        : store.ui.loginMode === 'register'
+          ? 'register'
+          : 'login';
   const err = store.ui.loginError;
   const notice = store.ui.loginNotice;
   const loading = Boolean(store.ui.loginLoading);
@@ -152,18 +162,26 @@ export function renderLoginView() {
   const themeIcon = isDark ? 'sun' : 'moon';
 
   const heading =
-    mode === 'setup'
-      ? 'Initial Admin Setup'
-      : mode === 'register'
-        ? 'Create Account'
-        : 'Welcome Back';
+    portal === 'choose'
+      ? 'Select Access Portal'
+      : mode === 'setup'
+        ? 'Initial Admin Setup'
+        : portal === 'admin'
+          ? 'Admin & Analyst Login'
+          : mode === 'register'
+            ? 'Request Viewer Account'
+            : 'Viewer Login';
 
   const subheading =
-    mode === 'setup'
-      ? 'Create the first administrator account to secure this NetGuard workspace.'
-      : mode === 'register'
-        ? 'New password accounts start as Viewer until approved by an administrator.'
-        : 'Sign in with your Google account or NetGuard credentials.';
+    portal === 'choose'
+      ? 'Sign in with a valid database-verified account to enter NetGuard. Choose the portal that matches your role.'
+      : mode === 'setup'
+        ? 'Create the first administrator account to secure this NetGuard workspace.'
+        : portal === 'admin'
+          ? 'Restricted portal for Administrator and Analyst accounts. Viewer accounts are blocked here.'
+          : mode === 'register'
+            ? 'New password accounts start as Viewer and remain pending until approved by an Administrator.'
+            : 'Dedicated read-only portal for Viewer accounts. Admins and Analysts must use the Admin Login page.';
 
   const submitLabel = loading
     ? mode === 'login'
@@ -172,8 +190,10 @@ export function renderLoginView() {
     : mode === 'setup'
       ? 'Create Admin Account'
       : mode === 'register'
-        ? 'Create Account'
-        : 'Sign In';
+        ? 'Submit Viewer Request'
+        : portal === 'admin'
+          ? 'Sign In to Admin Portal'
+          : 'Sign In to Viewer Portal';
 
   const submitIcon = mode === 'setup' ? 'shieldCheck' : mode === 'register' ? 'userPlus' : 'lock';
   const pwVal = store.ui.loginPassword || '';
@@ -250,202 +270,256 @@ export function renderLoginView() {
           </button>
         </div>
 
-        <div class="login-card">
+        <div class="login-card ${portal === 'admin' ? 'portal-theme-admin' : portal === 'viewer' ? 'portal-theme-viewer' : ''}">
+          ${
+            portal !== 'choose'
+              ? `
+            <div class="portal-back-row">
+              <button type="button" class="portal-back-btn" data-action="open-portal" data-portal="choose" ${busy ? 'disabled' : ''}>
+                ${icon('chevronLeft', 'ng-icon ng-icon-xs')}
+                <span>All Portals</span>
+              </button>
+              <span class="portal-badge ${portal === 'admin' ? 'portal-badge-admin' : 'portal-badge-viewer'}">
+                ${icon(portal === 'admin' ? 'shieldCheck' : 'eye', 'ng-icon ng-icon-xs')}
+                <span>${portal === 'admin' ? 'ADMIN & ANALYST' : 'VIEWER ACCESS'}</span>
+              </span>
+            </div>`
+              : ''
+          }
+
           <div class="login-card-head">
             <h2>${esc(heading)}</h2>
             <p>${esc(subheading)}</p>
           </div>
 
           ${
-            isSetup
+            portal === 'choose'
               ? `
-            <div class="setup-callout" role="note">
-              ${icon('info', 'ng-icon ng-icon-sm')}
-              <span>First-time setup: the first registered account automatically receives <strong>Admin</strong> access.</span>
-            </div>`
-              : `
-            <div class="seg-tabs login-tabs" role="tablist" aria-label="Authentication mode">
-              <button
-                type="button"
-                role="tab"
-                aria-selected="${mode === 'login'}"
-                class="seg-tab ${mode === 'login' ? 'active' : ''}"
-                data-action="switch-login-mode"
-                data-mode="login"
-                ${busy ? 'disabled' : ''}
-              >Sign In</button>
-              <button
-                type="button"
-                role="tab"
-                aria-selected="${mode === 'register'}"
-                class="seg-tab ${mode === 'register' ? 'active' : ''}"
-                data-action="switch-login-mode"
-                data-mode="register"
-                ${busy ? 'disabled' : ''}
-              >Create Account</button>
-            </div>`
-          }
+            ${err ? `<div class="alert-error" role="alert">${esc(err)}</div>` : ''}
+            ${notice ? `<div class="alert-success" role="status">${esc(notice)}</div>` : ''}
+            <div class="portal-list" role="navigation" aria-label="Login portals">
+              <button type="button" class="portal-card portal-card-admin" data-action="open-portal" data-portal="admin">
+                <span class="portal-icon portal-icon-admin" aria-hidden="true">
+                  ${icon('shieldCheck', 'ng-icon')}
+                </span>
+                <span class="portal-card-body">
+                  <span class="portal-card-title">Admin &amp; Analyst Portal</span>
+                  <span class="portal-card-desc">Full SOC console, Firewall rules, Auto-Mitigation, and User Approvals.</span>
+                  <span class="portal-card-meta">Sign in only · Admin &amp; Analyst accounts</span>
+                </span>
+                <span class="portal-card-arrow" aria-hidden="true">${icon('chevronRight', 'ng-icon ng-icon-sm')}</span>
+              </button>
 
-          ${err ? `<div class="alert-error" role="alert">${esc(err)}</div>` : ''}
-          ${notice ? `<div class="alert-success" role="status">${esc(notice)}</div>` : ''}
-
-          <button type="button" class="btn-google" data-action="google-signin" ${busy ? 'disabled' : ''}>
-            ${googleLoading ? '<span class="login-spinner" aria-hidden="true"></span>' : googleBrandSvg(18)}
-            <span>${googleLoading ? 'Connecting to Google...' : 'Continue with Google'}</span>
-          </button>
-
-          <div class="auth-divider" role="separator">
-            <span>or continue with ${mode === 'login' ? 'username or email' : 'account details'}</span>
-          </div>
-
-          <form id="ng-login-form" class="login-form" novalidate>
-            <div class="field">
-              <label class="field-label" for="ng-login-username">
-                ${mode === 'login' ? 'Username or Email' : 'Username'}
-              </label>
-              <div class="input-icon-wrap">
-                <span class="input-icon">${icon('user', 'ng-icon ng-icon-sm')}</span>
-                <input
-                  id="ng-login-username"
-                  class="input input-lg"
-                  type="text"
-                  name="username"
-                  required
-                  autocapitalize="none"
-                  autocorrect="off"
-                  spellcheck="false"
-                  autocomplete="username"
-                  placeholder="${mode === 'login' ? 'admin.ops or analyst@company.com' : 'e.g. alex.chen'}"
-                  value="${esc(store.ui.loginUsername || '')}"
-                  ${busy ? 'disabled' : ''}
-                />
-              </div>
+              <button type="button" class="portal-card portal-card-viewer" data-action="open-portal" data-portal="viewer">
+                <span class="portal-icon portal-icon-viewer" aria-hidden="true">
+                  ${icon('eye', 'ng-icon')}
+                </span>
+                <span class="portal-card-body">
+                  <span class="portal-card-title">Viewer Portal</span>
+                  <span class="portal-card-desc">Live network monitoring, Speed Test, Topology, and read-only reports.</span>
+                  <span class="portal-card-meta">Viewer login &amp; new access requests</span>
+                </span>
+                <span class="portal-card-arrow" aria-hidden="true">${icon('chevronRight', 'ng-icon ng-icon-sm')}</span>
+              </button>
             </div>
 
+            <div class="login-gate-banner" role="note">
+              ${icon('lock', 'ng-icon ng-icon-sm')}
+              <span>Valid database-verified login required. Guest access and bypass modes are disabled.</span>
+            </div>`
+              : `
             ${
-              mode !== 'login'
+              isSetup
                 ? `
+              <div class="setup-callout" role="note">
+                ${icon('info', 'ng-icon ng-icon-sm')}
+                <span>First-time setup: the first registered account automatically receives <strong>Admin</strong> access.</span>
+              </div>`
+                : portal === 'viewer'
+                  ? `
+              <div class="seg-tabs login-tabs" role="tablist" aria-label="Viewer authentication mode">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="${mode === 'login'}"
+                  class="seg-tab ${mode === 'login' ? 'active' : ''}"
+                  data-action="switch-login-mode"
+                  data-mode="login"
+                  ${busy ? 'disabled' : ''}
+                >Sign In</button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected="${mode === 'register'}"
+                  class="seg-tab ${mode === 'register' ? 'active' : ''}"
+                  data-action="switch-login-mode"
+                  data-mode="register"
+                  ${busy ? 'disabled' : ''}
+                >Request Account</button>
+              </div>`
+                  : `
+              <div class="setup-callout" role="note">
+                ${icon('shield', 'ng-icon ng-icon-sm')}
+                <span>Role verified on the server. Viewer accounts are automatically rejected on this portal.</span>
+              </div>`
+            }
+
+            ${err ? `<div class="alert-error" role="alert">${esc(err)}</div>` : ''}
+            ${notice ? `<div class="alert-success" role="status">${esc(notice)}</div>` : ''}
+
+            <button type="button" class="btn-google" data-action="google-signin" ${busy ? 'disabled' : ''}>
+              ${googleLoading ? '<span class="login-spinner" aria-hidden="true"></span>' : googleBrandSvg(18)}
+              <span>${googleLoading ? 'Connecting to Google...' : `Continue with Google (${portal === 'admin' ? 'Admin' : 'Viewer'})`}</span>
+            </button>
+
+            <div class="auth-divider" role="separator">
+              <span>or continue with ${mode === 'login' ? 'username or email' : 'viewer account details'}</span>
+            </div>
+
+            <form id="ng-login-form" class="login-form" novalidate>
               <div class="field">
-                <label class="field-label" for="ng-login-email">Email Address</label>
+                <label class="field-label" for="ng-login-username">
+                  ${mode === 'login' ? 'Username or Email' : 'Username'}
+                </label>
                 <div class="input-icon-wrap">
-                  <span class="input-icon">${icon('mail', 'ng-icon ng-icon-sm')}</span>
+                  <span class="input-icon">${icon('user', 'ng-icon ng-icon-sm')}</span>
                   <input
-                    id="ng-login-email"
+                    id="ng-login-username"
                     class="input input-lg"
-                    type="email"
-                    name="email"
+                    type="text"
+                    name="username"
                     required
                     autocapitalize="none"
-                    autocomplete="email"
-                    placeholder="alex@company.com"
-                    value="${esc(store.ui.loginEmail || '')}"
+                    autocorrect="off"
+                    spellcheck="false"
+                    autocomplete="username"
+                    placeholder="${portal === 'admin' ? 'admin.ops or admin@company.com' : mode === 'login' ? 'viewer.name or viewer@email.com' : 'e.g. alex.chen'}"
+                    value="${esc(store.ui.loginUsername || '')}"
                     ${busy ? 'disabled' : ''}
                   />
                 </div>
-              </div>`
-                : ''
-            }
-
-            <div class="field">
-              <label class="field-label" for="ng-login-password">Password</label>
-              <div class="input-icon-wrap input-pw-wrap">
-                <span class="input-icon">${icon('lock', 'ng-icon ng-icon-sm')}</span>
-                <input
-                  id="ng-login-password"
-                  class="input input-lg"
-                  type="${showPw ? 'text' : 'password'}"
-                  name="password"
-                  required
-                  autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}"
-                  placeholder="${mode === 'login' ? 'Enter your password' : 'Create a strong password'}"
-                  value="${esc(pwVal)}"
-                  ${busy ? 'disabled' : ''}
-                />
-                <button
-                  type="button"
-                  class="input-pw-toggle"
-                  data-action="toggle-pw"
-                  aria-label="${showPw ? 'Hide password' : 'Show password'}"
-                  aria-pressed="${showPw}"
-                  ${busy ? 'disabled' : ''}
-                >
-                  ${icon(showPw ? 'eyeOff' : 'eye', 'ng-icon')}
-                </button>
               </div>
-              <div id="ng-caps-warning" class="caps-warning ${capsOn ? '' : 'hidden'}" role="status">
-                ${icon('alert', 'ng-icon ng-icon-xs')}
-                <span>Caps Lock is on</span>
-              </div>
-              ${mode !== 'login' ? renderPasswordChecklistMarkup(pwVal) : ''}
-            </div>
 
-            ${
-              mode !== 'login'
-                ? `
+              ${
+                mode !== 'login'
+                  ? `
+                <div class="field">
+                  <label class="field-label" for="ng-login-email">Email Address</label>
+                  <div class="input-icon-wrap">
+                    <span class="input-icon">${icon('mail', 'ng-icon ng-icon-sm')}</span>
+                    <input
+                      id="ng-login-email"
+                      class="input input-lg"
+                      type="email"
+                      name="email"
+                      required
+                      autocapitalize="none"
+                      autocomplete="email"
+                      placeholder="alex@company.com"
+                      value="${esc(store.ui.loginEmail || '')}"
+                      ${busy ? 'disabled' : ''}
+                    />
+                  </div>
+                </div>`
+                  : ''
+              }
+
               <div class="field">
-                <label class="field-label" for="ng-login-confirm">Confirm Password</label>
+                <label class="field-label" for="ng-login-password">Password</label>
                 <div class="input-icon-wrap input-pw-wrap">
-                  <span class="input-icon">${icon('shieldCheck', 'ng-icon ng-icon-sm')}</span>
+                  <span class="input-icon">${icon('lock', 'ng-icon ng-icon-sm')}</span>
                   <input
-                    id="ng-login-confirm"
+                    id="ng-login-password"
                     class="input input-lg"
-                    type="${showConfirm ? 'text' : 'password'}"
-                    name="confirmPassword"
+                    type="${showPw ? 'text' : 'password'}"
+                    name="password"
                     required
-                    autocomplete="new-password"
-                    placeholder="Re-enter your password"
-                    value="${esc(confirmVal)}"
+                    autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}"
+                    placeholder="${mode === 'login' ? 'Enter your password' : 'Create a strong password'}"
+                    value="${esc(pwVal)}"
                     ${busy ? 'disabled' : ''}
                   />
                   <button
                     type="button"
                     class="input-pw-toggle"
-                    data-action="toggle-confirm-pw"
-                    aria-label="${showConfirm ? 'Hide confirmation password' : 'Show confirmation password'}"
-                    aria-pressed="${showConfirm}"
+                    data-action="toggle-pw"
+                    aria-label="${showPw ? 'Hide password' : 'Show password'}"
+                    aria-pressed="${showPw}"
                     ${busy ? 'disabled' : ''}
                   >
-                    ${icon(showConfirm ? 'eyeOff' : 'eye', 'ng-icon')}
+                    ${icon(showPw ? 'eyeOff' : 'eye', 'ng-icon')}
                   </button>
                 </div>
-                <span id="ng-pw-match-hint" class="field-hint ${matchClass}" aria-live="polite">${esc(matchText)}</span>
-              </div>`
-                : `
-              <div class="login-meta-row">
-                <label class="checkbox-row remember-row">
-                  <input id="ng-login-remember" type="checkbox" ${remember ? 'checked' : ''} ${busy ? 'disabled' : ''} />
-                  <span>Keep me signed in (7 days)</span>
-                </label>
-                <span class="text-xs text-faint">5-try lockout</span>
-              </div>`
-            }
+                <div id="ng-caps-warning" class="caps-warning ${capsOn ? '' : 'hidden'}" role="status">
+                  ${icon('alert', 'ng-icon ng-icon-xs')}
+                  <span>Caps Lock is on</span>
+                </div>
+                ${mode !== 'login' ? renderPasswordChecklistMarkup(pwVal) : ''}
+              </div>
 
-            <button type="submit" class="btn btn-primary btn-lg login-submit" ${busy ? 'disabled' : ''}>
-              ${loading ? '<span class="login-spinner login-spinner-light" aria-hidden="true"></span>' : icon(submitIcon, 'ng-icon')}
-              <span>${esc(submitLabel)}</span>
-            </button>
-          </form>
+              ${
+                mode !== 'login'
+                  ? `
+                <div class="field">
+                  <label class="field-label" for="ng-login-confirm">Confirm Password</label>
+                  <div class="input-icon-wrap input-pw-wrap">
+                    <span class="input-icon">${icon('shieldCheck', 'ng-icon ng-icon-sm')}</span>
+                    <input
+                      id="ng-login-confirm"
+                      class="input input-lg"
+                      type="${showConfirm ? 'text' : 'password'}"
+                      name="confirmPassword"
+                      required
+                      autocomplete="new-password"
+                      placeholder="Re-enter your password"
+                      value="${esc(confirmVal)}"
+                      ${busy ? 'disabled' : ''}
+                    />
+                    <button
+                      type="button"
+                      class="input-pw-toggle"
+                      data-action="toggle-confirm-pw"
+                      aria-label="${showConfirm ? 'Hide confirmation password' : 'Show confirmation password'}"
+                      aria-pressed="${showConfirm}"
+                      ${busy ? 'disabled' : ''}
+                    >
+                      ${icon(showConfirm ? 'eyeOff' : 'eye', 'ng-icon')}
+                    </button>
+                  </div>
+                  <span id="ng-pw-match-hint" class="field-hint ${matchClass}" aria-live="polite">${esc(matchText)}</span>
+                </div>`
+                  : `
+                <div class="login-meta-row">
+                  <label class="checkbox-row remember-row">
+                    <input id="ng-login-remember" type="checkbox" ${remember ? 'checked' : ''} ${busy ? 'disabled' : ''} />
+                    <span>Keep me signed in (7 days)</span>
+                  </label>
+                  <span class="text-xs text-faint">5-try lockout</span>
+                </div>`
+              }
 
-          <div class="sandbox-box">
-            <div class="sandbox-head">
-              <span class="sandbox-label">
-                ${icon('shieldAlert', 'ng-icon ng-icon-sm text-amber')}
-                <span>Ephemeral Evaluation Sandbox</span>
-              </span>
-              <span class="font-mono text-11 text-faint">No account required</span>
-            </div>
-            <p class="text-xs text-subtle">
-              Explore the SOC console immediately in an isolated in-memory session:
-            </p>
-            <div class="sandbox-grid">
-              <button type="button" class="btn btn-touch" data-action="sandbox-role" data-role="Admin" ${busy ? 'disabled' : ''}>Admin</button>
-              <button type="button" class="btn btn-touch" data-action="sandbox-role" data-role="Analyst" ${busy ? 'disabled' : ''}>Analyst</button>
-              <button type="button" class="btn btn-touch" data-action="sandbox-role" data-role="Viewer" ${busy ? 'disabled' : ''}>Viewer</button>
-            </div>
-          </div>
+              <button type="submit" class="btn btn-primary btn-lg login-submit ${portal === 'viewer' ? 'btn-viewer-submit' : ''}" ${busy ? 'disabled' : ''}>
+                ${loading ? '<span class="login-spinner login-spinner-light" aria-hidden="true"></span>' : icon(submitIcon, 'ng-icon')}
+                <span>${esc(submitLabel)}</span>
+              </button>
+            </form>
+
+            <div class="portal-switch-row">
+              <span>${portal === 'admin' ? 'Have a Viewer account?' : 'Administrator or Analyst?'}</span>
+              <button
+                type="button"
+                class="portal-switch-link"
+                data-action="open-portal"
+                data-portal="${portal === 'admin' ? 'viewer' : 'admin'}"
+                ${busy ? 'disabled' : ''}
+              >
+                ${portal === 'admin' ? 'Go to Viewer Login' : 'Go to Admin Login'}
+              </button>
+            </div>`
+          }
 
           <p class="login-device-note">
-            Passwords are encrypted with salted scrypt hashing and never stored in plain text or browser storage.
+            Passwords are encrypted with salted scrypt hashing and verified against Cloud SQL PostgreSQL.
           </p>
         </div>
       </main>
@@ -488,15 +562,23 @@ export function bindLoginView(root) {
     });
   });
 
+  root.querySelectorAll('[data-action="open-portal"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = btn.getAttribute('data-portal') || 'choose';
+      store.setLoginPortal(target);
+    });
+  });
+
   const googleBtn = root.querySelector('[data-action="google-signin"]');
   if (googleBtn) {
     googleBtn.addEventListener('click', async () => {
+      const portal = store.ui.loginPortal;
       store.ui.loginError = null;
       store.ui.loginNotice = null;
       store.ui.loginGoogleLoading = true;
       store.notify();
       try {
-        const res = await store.signInWithGoogleSql();
+        const res = await store.signInWithGoogleSql(portal);
         if (!res.ok) store.ui.loginError = res.error ?? 'Google sign-in failed.';
       } finally {
         store.ui.loginGoogleLoading = false;
@@ -504,13 +586,6 @@ export function bindLoginView(root) {
       }
     });
   }
-
-  root.querySelectorAll('[data-action="sandbox-role"]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const role = btn.getAttribute('data-role') || 'Admin';
-      await store.enterEvaluationSandbox(role);
-    });
-  });
 
   const bindField = (id, key, onChange) => {
     const el = root.querySelector(`#${id}`);
@@ -610,6 +685,7 @@ export function bindLoginView(root) {
       store.ui.loginLoading = true;
       store.notify();
 
+      const portal = store.ui.loginPortal === 'admin' || store.ui.loginPortal === 'viewer' ? store.ui.loginPortal : 'choose';
       try {
         if (mode === 'setup') {
           const res = await store.createInitialAdmin(username, username, email, password);
@@ -619,7 +695,7 @@ export function bindLoginView(root) {
             store.ui.loginConfirmPassword = '';
           }
         } else if (mode === 'register') {
-          const res = await store.registerUser(username, username, email, password, false);
+          const res = await store.registerUser(username, username, email, password, false, 'viewer');
           if (!res.ok) store.ui.loginError = res.error ?? 'Registration failed.';
           else {
             store.ui.loginNotice = res.message || 'Account created. An Admin must approve it before sign-in.';
@@ -628,7 +704,7 @@ export function bindLoginView(root) {
             store.ui.loginConfirmPassword = '';
           }
         } else {
-          const res = await store.login(username, password, remember);
+          const res = await store.login(username, password, remember, portal);
           if (!res.ok) store.ui.loginError = res.error ?? 'Invalid credentials.';
           else store.ui.loginPassword = '';
         }

@@ -102,6 +102,7 @@ app.post('/api/auth/google', async (req, res) => {
     res.status(401).json({ error: 'Empty Google sign-in token.' });
     return;
   }
+  const portal = typeof req.body?.portal === 'string' ? req.body.portal : '';
 
   try {
     const decoded = await adminAuth.verifyIdToken(idToken);
@@ -113,16 +114,22 @@ app.post('/api/auth/google', async (req, res) => {
 
     const userAgent = req.headers['user-agent'];
     const deviceLabel = summarizeDevice(userAgent);
-    const user = await upsertGoogleUser({
+    const result = await upsertGoogleUser({
       uid: decoded.uid,
       email,
       displayName: decoded.name,
       avatarUrl: decoded.picture,
+      portal,
       deviceLabel,
       ipAddress: getClientIp(req),
     });
 
-    res.json({ user });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+
+    res.json({ user: result.user });
   } catch (err) {
     console.error('Google sign-in verification error:', err);
     res.status(401).json({ error: 'Could not verify Google sign-in token.' });
@@ -135,6 +142,7 @@ app.post('/api/auth/register', async (req, res) => {
   const displayName = typeof body.displayName === 'string' ? body.displayName : '';
   const email = typeof body.email === 'string' ? body.email : '';
   const password = typeof body.password === 'string' ? body.password : '';
+  const portal = typeof body.portal === 'string' ? body.portal : 'viewer';
   const userAgent = req.headers['user-agent'];
   const deviceLabel = summarizeDevice(userAgent);
 
@@ -144,6 +152,7 @@ app.post('/api/auth/register', async (req, res) => {
       displayName,
       email,
       password,
+      portal,
       deviceLabel,
       ipAddress: getClientIp(req),
     });
@@ -153,7 +162,7 @@ app.post('/api/auth/register', async (req, res) => {
     }
 
     if (result.isInitialAdmin) {
-      const session = await createSessionForUser(result.user.id, deviceLabel, userAgent, false);
+      const session = await createSessionForUser(result.user.id, deviceLabel, userAgent, false, 'admin');
       res.status(201).json({
         user: result.user,
         token: session.token,
@@ -185,6 +194,7 @@ app.post('/api/auth/login', async (req, res) => {
     typeof body.identifier === 'string' ? body.identifier : typeof body.username === 'string' ? body.username : '';
   const password = typeof body.password === 'string' ? body.password : '';
   const remember = Boolean(body.remember);
+  const portal = typeof body.portal === 'string' ? body.portal : '';
   const userAgent = req.headers['user-agent'];
   const deviceLabel = summarizeDevice(userAgent);
 
@@ -193,6 +203,7 @@ app.post('/api/auth/login', async (req, res) => {
       identifier,
       password,
       remember,
+      portal,
       deviceLabel,
       userAgent,
       ipAddress: getClientIp(req),
@@ -206,6 +217,7 @@ app.post('/api/auth/login', async (req, res) => {
       user: result.user,
       token: result.token,
       expiresAt: result.expiresAt,
+      portal: result.portal,
     });
   } catch (err) {
     res.status(500).json({ error: err instanceof Error ? err.message : 'Sign-in failed.' });
@@ -642,12 +654,12 @@ const SPEEDTEST_MAX_DOWNLOAD = 512 * 1024;
 const SPEEDTEST_MAX_UPLOAD = 1024 * 1024;
 const SPEEDTEST_CHUNK = Buffer.alloc(SPEEDTEST_MAX_DOWNLOAD, 0x4e);
 
-app.get('/api/network/speedtest/ping', (_req, res) => {
+app.get('/api/network/speedtest/ping', requireAuth, (_req, res) => {
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.json({ ok: true, ts: Date.now() });
 });
 
-app.get('/api/network/speedtest/download', (req, res) => {
+app.get('/api/network/speedtest/download', requireAuth, (req, res) => {
   const requested = Number(req.query.bytes) || 262144;
   const size = Math.max(16384, Math.min(SPEEDTEST_MAX_DOWNLOAD, Math.floor(requested)));
   res.setHeader('Content-Type', 'application/octet-stream');
@@ -656,7 +668,7 @@ app.get('/api/network/speedtest/download', (req, res) => {
   res.send(SPEEDTEST_CHUNK.subarray(0, size));
 });
 
-app.post('/api/network/speedtest/upload', express.raw({ type: '*/*', limit: '1mb' }), (req, res) => {
+app.post('/api/network/speedtest/upload', requireAuth, express.raw({ type: '*/*', limit: '1mb' }), (req, res) => {
   const t0 = Date.now();
   const receivedBytes = Buffer.isBuffer(req.body) ? req.body.byteLength : 0;
   if (receivedBytes > SPEEDTEST_MAX_UPLOAD) {

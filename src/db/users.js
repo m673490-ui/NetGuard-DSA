@@ -8,14 +8,25 @@ export const LOCKOUT_MS = 120_000;
 export const DEFAULT_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 export const EXTENDED_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
+export function normalizePortal(portal) {
+  const p = String(portal ?? '').trim().toLowerCase();
+  return p === 'admin' || p === 'viewer' ? p : null;
+}
+
+export function requiredPortalForRole(role) {
+  return role === 'Admin' || role === 'Analyst' ? 'admin' : 'viewer';
+}
+
 export function sanitizeUser(row) {
+  const role = row.role === 'Admin' || row.role === 'Analyst' ? row.role : 'Viewer';
   return {
     id: row.id,
     uid: row.uid,
     username: row.username,
     displayName: row.displayName,
     email: row.email,
-    role: row.role === 'Admin' || row.role === 'Analyst' ? row.role : 'Viewer',
+    role,
+    portal: requiredPortalForRole(role),
     provider: row.provider,
     approved: row.approved,
     failedAttempts: row.failedAttempts,
@@ -23,6 +34,7 @@ export function sanitizeUser(row) {
     avatarUrl: row.avatarUrl ?? null,
     lastLoginAt: row.lastLoginAt ? row.lastLoginAt.toISOString() : null,
     lastLoginDevice: row.lastLoginDevice ?? null,
+    lastLoginPortal: row.lastLoginPortal ?? null,
     createdAt: row.createdAt.toISOString(),
   };
 }
@@ -83,12 +95,13 @@ export function summarizeDevice(userAgent) {
   return `${browser} · ${os}`;
 }
 
-async function logAuthEvent({ userId = null, actor, eventType, deviceInfo = null, ipAddress = null, details = null }) {
+async function logAuthEvent({ userId = null, actor, eventType, portal = null, deviceInfo = null, ipAddress = null, details = null }) {
   try {
     await db.insert(authAuditLogs).values({
       userId,
       actor,
       eventType,
+      portal: normalizePortal(portal),
       deviceInfo,
       ipAddress,
       details,
@@ -115,11 +128,16 @@ export async function getBootstrapStatus() {
   }
 }
 
-export async function upsertGoogleUser({ uid, email: rawEmail, displayName: rawDisplay, avatarUrl, deviceLabel, ipAddress }) {
+export async function upsertGoogleUser({ uid, email: rawEmail, displayName: rawDisplay, avatarUrl, portal, deviceLabel, ipAddress }) {
   const email = String(rawEmail || '').trim().toLowerCase();
   if (!email) {
-    throw new Error('Google account email is required.');
+    return { ok: false, status: 400, error: 'Google account email is required.' };
   }
+  const cleanPortal = normalizePortal(portal);
+  if (!cleanPortal) {
+    return { ok: false, status: 400, error: 'Please select a valid login portal (Admin or Viewer).' };
+  }
+
   const baseUsername = email.split('@')[0].replace(/[^a-z0-9._-]/g, '').slice(0, 28) || 'user';
   const displayName = String(rawDisplay ?? '').trim() || baseUsername;
 
@@ -132,6 +150,30 @@ export async function upsertGoogleUser({ uid, email: rawEmail, displayName: rawD
     const now = new Date();
     if (existingByEmail.length > 0) {
       const target = existingByEmail[0];
+      const expectedPortal = requiredPortalForRole(target.role);
+      if (cleanPortal !== expectedPortal) {
+        await logAuthEvent({
+          userId: target.id,
+          actor: target.username,
+          eventType: 'portal_mismatch',
+          portal: cleanPortal,
+          deviceInfo: deviceLabel,
+          ipAddress,
+          details: `Blocked Google sign-in on ${cleanPortal} portal for ${target.role} account.`,
+        });
+        return {
+          ok: false,
+          status: 403,
+          error:
+            cleanPortal === 'admin'
+              ? 'Viewer accounts cannot sign in on the Admin Login page. Please use the Viewer Login page.'
+              : 'Administrator and Analyst accounts must sign in on the Admin Login page.',
+        };
+      }
+      if (!target.approved) {
+        return { ok: false, status: 403, error: 'Your account is pending Administrator approval.' };
+      }
+
       const [updated] = await db
         .update(users)
         .set({
@@ -141,6 +183,7 @@ export async function upsertGoogleUser({ uid, email: rawEmail, displayName: rawD
           avatarUrl: avatarUrl ?? target.avatarUrl,
           lastLoginAt: now,
           lastLoginDevice: deviceLabel,
+          lastLoginPortal: cleanPortal,
           updatedAt: now,
         })
         .where(eq(users.id, target.id))
@@ -150,11 +193,12 @@ export async function upsertGoogleUser({ uid, email: rawEmail, displayName: rawD
         userId: updated.id,
         actor: updated.username,
         eventType: 'google_signin',
+        portal: cleanPortal,
         deviceInfo: deviceLabel,
         ipAddress,
-        details: 'Signed in with Google account.',
+        details: `Signed in with Google account via ${cleanPortal} portal.`,
       });
-      return sanitizeUser(updated);
+      return { ok: true, user: sanitizeUser(updated) };
     }
 
     const [{ adminCount }] = await db
@@ -163,12 +207,29 @@ export async function upsertGoogleUser({ uid, email: rawEmail, displayName: rawD
       .where(eq(users.role, 'Admin'));
 
     const isFirstAdmin = Number(adminCount) === 0;
+    if (!isFirstAdmin && cleanPortal === 'admin') {
+      await logAuthEvent({
+        actor: baseUsername,
+        eventType: 'portal_mismatch',
+        portal: cleanPortal,
+        deviceInfo: deviceLabel,
+        ipAddress,
+        details: 'Blocked unregistered Google account from creating access on the Admin portal.',
+      });
+      return {
+        ok: false,
+        status: 403,
+        error: 'New accounts can only be created through the Viewer Login page. Admin access must be granted by an existing Administrator.',
+      };
+    }
+
     let candidateUsername = baseUsername;
     const clash = await db.select({ id: users.id }).from(users).where(eq(users.username, candidateUsername)).limit(1);
     if (clash.length > 0) {
       candidateUsername = `${baseUsername}.${crypto.randomInt(100, 999)}`;
     }
 
+    const assignedPortal = isFirstAdmin ? 'admin' : 'viewer';
     const [created] = await db
       .insert(users)
       .values({
@@ -182,6 +243,7 @@ export async function upsertGoogleUser({ uid, email: rawEmail, displayName: rawD
         avatarUrl: avatarUrl ?? null,
         lastLoginAt: now,
         lastLoginDevice: deviceLabel,
+        lastLoginPortal: assignedPortal,
       })
       .onConflictDoUpdate({
         target: users.uid,
@@ -190,6 +252,7 @@ export async function upsertGoogleUser({ uid, email: rawEmail, displayName: rawD
           avatarUrl: avatarUrl ?? null,
           lastLoginAt: now,
           lastLoginDevice: deviceLabel,
+          lastLoginPortal: assignedPortal,
           updatedAt: now,
         },
       })
@@ -199,23 +262,25 @@ export async function upsertGoogleUser({ uid, email: rawEmail, displayName: rawD
       userId: created.id,
       actor: created.username,
       eventType: isFirstAdmin ? 'initial_admin' : 'google_signin',
+      portal: assignedPortal,
       deviceInfo: deviceLabel,
       ipAddress,
       details: isFirstAdmin
         ? 'Created initial administrator via Google Sign-In.'
-        : 'Created account via Google Sign-In.',
+        : 'Created Viewer account via Google Sign-In.',
     });
-    return sanitizeUser(created);
+    return { ok: true, user: sanitizeUser(created) };
   } catch (error) {
     console.error('Database Google user upsert failed:', error);
     throw new Error('Failed to sync account with the database.', { cause: error });
   }
 }
 
-export async function createPasswordUser({ username, displayName, email, password, deviceLabel, ipAddress }) {
+export async function createPasswordUser({ username, displayName, email, password, portal = 'viewer', deviceLabel, ipAddress }) {
   const cleanUser = String(username || '').trim().toLowerCase();
   const cleanEmail = String(email || '').trim().toLowerCase();
   const cleanDisplay = String(displayName ?? '').trim() || cleanUser;
+  const cleanPortal = normalizePortal(portal) ?? 'viewer';
 
   if (!/^[a-z0-9._-]{3,32}$/.test(cleanUser)) {
     return {
@@ -233,6 +298,20 @@ export async function createPasswordUser({ username, displayName, email, passwor
   }
 
   try {
+    const [{ adminCount }] = await db
+      .select({ adminCount: sql`count(*)::int` })
+      .from(users)
+      .where(eq(users.role, 'Admin'));
+
+    const isInitialAdmin = Number(adminCount) === 0;
+    if (!isInitialAdmin && cleanPortal === 'admin') {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Self-registration is only available on the Viewer Login page. Administrator accounts are managed by an existing Admin.',
+      };
+    }
+
     const existing = await db
       .select({ id: users.id, username: users.username, email: users.email })
       .from(users)
@@ -244,13 +323,8 @@ export async function createPasswordUser({ username, displayName, email, passwor
     }
 
     const { salt, hash } = await hashPasswordScrypt(password);
-    const [{ adminCount }] = await db
-      .select({ adminCount: sql`count(*)::int` })
-      .from(users)
-      .where(eq(users.role, 'Admin'));
-
-    const isInitialAdmin = Number(adminCount) === 0;
     const now = new Date();
+    const assignedPortal = isInitialAdmin ? 'admin' : 'viewer';
 
     const [created] = await db
       .insert(users)
@@ -266,6 +340,7 @@ export async function createPasswordUser({ username, displayName, email, passwor
         passwordHash: hash,
         lastLoginAt: isInitialAdmin ? now : null,
         lastLoginDevice: isInitialAdmin ? deviceLabel : null,
+        lastLoginPortal: isInitialAdmin ? assignedPortal : null,
       })
       .returning();
 
@@ -273,11 +348,12 @@ export async function createPasswordUser({ username, displayName, email, passwor
       userId: created.id,
       actor: created.username,
       eventType: isInitialAdmin ? 'initial_admin' : 'register',
+      portal: assignedPortal,
       deviceInfo: deviceLabel,
       ipAddress,
       details: isInitialAdmin
         ? 'Initial administrator account registered.'
-        : 'New account registered and awaiting Admin approval.',
+        : 'New Viewer account registered and awaiting Admin approval.',
     });
 
     return { ok: true, user: sanitizeUser(created), isInitialAdmin };
@@ -287,11 +363,12 @@ export async function createPasswordUser({ username, displayName, email, passwor
   }
 }
 
-export async function createSessionForUser(userId, deviceLabel, userAgent, remember = false) {
+export async function createSessionForUser(userId, deviceLabel, userAgent, remember = false, portal = 'viewer') {
   const rawToken = generateOpaqueToken();
   const tokenHash = hashTokenSha256(rawToken);
   const ttl = remember ? EXTENDED_SESSION_TTL_MS : DEFAULT_SESSION_TTL_MS;
   const expiresAt = new Date(Date.now() + ttl);
+  const cleanPortal = normalizePortal(portal) ?? 'viewer';
 
   try {
     await db.insert(loginSessions).values({
@@ -299,17 +376,22 @@ export async function createSessionForUser(userId, deviceLabel, userAgent, remem
       tokenHash,
       deviceLabel,
       userAgent: String(userAgent ?? '').slice(0, 300),
+      portal: cleanPortal,
       expiresAt,
     });
-    return { token: rawToken, expiresAt: expiresAt.toISOString() };
+    return { token: rawToken, expiresAt: expiresAt.toISOString(), portal: cleanPortal };
   } catch (error) {
     console.error('Database session insert failed:', error);
     throw new Error('Failed to create sign-in session.', { cause: error });
   }
 }
 
-export async function authenticatePasswordUser({ identifier, password, remember, deviceLabel, userAgent, ipAddress }) {
+export async function authenticatePasswordUser({ identifier, password, remember, portal, deviceLabel, userAgent, ipAddress }) {
   const cleanId = String(identifier || '').trim().toLowerCase();
+  const cleanPortal = normalizePortal(portal);
+  if (!cleanPortal) {
+    return { ok: false, status: 400, error: 'Please select a valid login portal (Admin or Viewer).' };
+  }
   if (!cleanId || !password) {
     return { ok: false, status: 400, error: 'Username/email and password are required.' };
   }
@@ -325,9 +407,10 @@ export async function authenticatePasswordUser({ identifier, password, remember,
       await logAuthEvent({
         actor: cleanId.slice(0, 64),
         eventType: 'login_failed',
+        portal: cleanPortal,
         deviceInfo: deviceLabel,
         ipAddress,
-        details: 'Unknown username or email.',
+        details: `Unknown username or email on ${cleanPortal} portal.`,
       });
       return { ok: false, status: 401, error: 'Invalid credentials.' };
     }
@@ -368,9 +451,10 @@ export async function authenticatePasswordUser({ identifier, password, remember,
         userId: row.id,
         actor: row.username,
         eventType: 'login_failed',
+        portal: cleanPortal,
         deviceInfo: deviceLabel,
         ipAddress,
-        details: shouldLock ? 'Account locked after 5 failed attempts.' : `Failed sign-in attempt ${attempts}.`,
+        details: shouldLock ? 'Account locked after 5 failed attempts.' : `Failed sign-in attempt ${attempts} (${cleanPortal} portal).`,
       });
 
       return {
@@ -386,6 +470,27 @@ export async function authenticatePasswordUser({ identifier, password, remember,
       return { ok: false, status: 403, error: 'Your account is pending Administrator approval.' };
     }
 
+    const expectedPortal = requiredPortalForRole(row.role);
+    if (cleanPortal !== expectedPortal) {
+      await logAuthEvent({
+        userId: row.id,
+        actor: row.username,
+        eventType: 'portal_mismatch',
+        portal: cleanPortal,
+        deviceInfo: deviceLabel,
+        ipAddress,
+        details: `Blocked ${row.role} account from signing in on the ${cleanPortal} portal.`,
+      });
+      return {
+        ok: false,
+        status: 403,
+        error:
+          cleanPortal === 'admin'
+            ? 'Viewer accounts cannot sign in on the Admin Login page. Please use the Viewer Login page.'
+            : 'Administrator and Analyst accounts must sign in on the Admin Login page.',
+      };
+    }
+
     const [updated] = await db
       .update(users)
       .set({
@@ -393,22 +498,24 @@ export async function authenticatePasswordUser({ identifier, password, remember,
         lockedUntil: null,
         lastLoginAt: now,
         lastLoginDevice: deviceLabel,
+        lastLoginPortal: cleanPortal,
         updatedAt: now,
       })
       .where(eq(users.id, row.id))
       .returning();
 
-    const session = await createSessionForUser(row.id, deviceLabel, userAgent, Boolean(remember));
+    const session = await createSessionForUser(row.id, deviceLabel, userAgent, Boolean(remember), cleanPortal);
     await logAuthEvent({
       userId: row.id,
       actor: row.username,
       eventType: 'password_signin',
+      portal: cleanPortal,
       deviceInfo: deviceLabel,
       ipAddress,
-      details: 'Signed in with password verified against SQL database.',
+      details: `Signed in via ${cleanPortal} portal against Cloud SQL database.`,
     });
 
-    return { ok: true, user: sanitizeUser(updated), token: session.token, expiresAt: session.expiresAt };
+    return { ok: true, user: sanitizeUser(updated), token: session.token, expiresAt: session.expiresAt, portal: cleanPortal };
   } catch (error) {
     console.error('Database password authentication failed:', error);
     throw new Error('Authentication service error. Please try again.', { cause: error });
@@ -535,6 +642,7 @@ export async function listAuthActivity(userId, isAdmin) {
         id: authAuditLogs.id,
         actor: authAuditLogs.actor,
         eventType: authAuditLogs.eventType,
+        portal: authAuditLogs.portal,
         deviceInfo: authAuditLogs.deviceInfo,
         details: authAuditLogs.details,
         createdAt: authAuditLogs.createdAt,

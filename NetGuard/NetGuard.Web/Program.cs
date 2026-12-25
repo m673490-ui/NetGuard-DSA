@@ -393,8 +393,29 @@ api.MapPost("/network/speedtest/upload", async (HttpRequest req, HttpResponse re
     return Results.Ok(new { receivedBytes = total, serverTimeMs = sw.ElapsedMilliseconds });
 });
 
+// ---------- Portal Separation Contract (Parity with Cloud SQL Auth Backend) ----------
+api.MapPost("/auth/verify-portal", (PortalVerifyRequest req) =>
+{
+    var portal = (req.Portal ?? string.Empty).Trim().ToLowerInvariant();
+    if (portal is not ("admin" or "viewer"))
+        return Results.BadRequest(new { ok = false, error = "Please select a valid login portal (Admin or Viewer)." });
+
+    var role = req.Role is "Admin" or "Analyst" ? req.Role : "Viewer";
+    var requiredPortal = role is "Admin" or "Analyst" ? "admin" : "viewer";
+    if (!string.Equals(portal, requiredPortal, StringComparison.Ordinal))
+    {
+        var msg = portal == "admin"
+            ? "Viewer accounts cannot sign in on the Admin Login page. Please use the Viewer Login page."
+            : "Administrator and Analyst accounts must sign in on the Admin Login page.";
+        return Results.Json(new { ok = false, error = msg }, statusCode: StatusCodes.Status403Forbidden);
+    }
+
+    return Results.Ok(new { ok = true, portal, role });
+});
+
 app.Run();
 
+public sealed record PortalVerifyRequest(string? Portal, string? Role);
 public sealed record SimulateRequest(string Scenario, int PacketCount = 24);
 public sealed record CsvImportRequest(string CsvContent);
 public sealed record EscalateRequest(string? AnalystName);

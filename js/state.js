@@ -163,7 +163,7 @@ class NetGuardStore {
     this._pendingDbPackets = [];
     this._flushBusy = false;
     this.sessionToken = null; // Held strictly in memory — never written to localStorage
-    this.authModeSource = null; // 'sql' | 'google' | 'sandbox'
+    this.authModeSource = null; // 'sql' | 'google'
     this.dbNeedsInitialAdmin = false;
     this.dbBootstrapLoaded = false;
     this.currentUser = null;
@@ -352,6 +352,7 @@ class NetGuardStore {
 
     // Local UI state persisted across re-renders
     this.ui = {
+      loginPortal: 'choose', // 'choose' | 'admin' | 'viewer'
       loginMode: 'login',
       loginError: null,
       loginNotice: null,
@@ -1025,10 +1026,15 @@ class NetGuardStore {
       const pingCount = 8;
       const rtts = [];
       let failures = 0;
+      const authHeaders = await this._getAuthHeaders();
       for (let i = 0; i < pingCount; i++) {
         try {
           const t0 = performance.now();
-          const r = await fetch(`/api/network/speedtest/ping?_st=${Date.now()}_${i}`, { cache: 'no-store' });
+          const r = await fetch(`/api/network/speedtest/ping?_st=${Date.now()}_${i}`, {
+            cache: 'no-store',
+            headers: authHeaders,
+          });
+          if (r.status === 401) throw new Error('Please sign in again to run the speed test.');
           if (r.ok) {
             rtts.push(Math.max(1, performance.now() - t0));
           } else {
@@ -1066,7 +1072,11 @@ class NetGuardStore {
       let totalDlBytes = 0;
       let lastUiEmit = 0;
       for (let p = 0; p < dlPasses; p++) {
-        const dlRes = await fetch(`/api/network/speedtest/download?bytes=${dlChunkBytes}&_t=${Date.now()}_${p}`, { cache: 'no-store' });
+        const dlRes = await fetch(`/api/network/speedtest/download?bytes=${dlChunkBytes}&_t=${Date.now()}_${p}`, {
+          cache: 'no-store',
+          headers: authHeaders,
+        });
+        if (dlRes.status === 401) throw new Error('Please sign in again to run the speed test.');
         if (!dlRes.ok) throw new Error('Download speed test endpoint returned an error.');
         if (dlRes.body && typeof dlRes.body.getReader === 'function') {
           const reader = dlRes.body.getReader();
@@ -1109,9 +1119,10 @@ class NetGuardStore {
       for (let p = 0; p < ulPasses; p++) {
         const ulRes = await fetch(`/api/network/speedtest/upload?_p=${Date.now()}_${p}`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/octet-stream' },
+          headers: { ...authHeaders, 'Content-Type': 'application/octet-stream' },
           body: ulPayload,
         });
+        if (ulRes.status === 401) throw new Error('Please sign in again to run the speed test.');
         if (!ulRes.ok) throw new Error('Upload speed test endpoint returned an error.');
         totalUlBytes += ulPayload.byteLength;
         const elapsedSec = Math.max(0.008, (performance.now() - ulStartAll) / 1000);
@@ -1587,7 +1598,29 @@ class NetGuardStore {
     this.notify();
   }
 
-  async signInWithGoogleSql() {
+  setLoginPortal(portal, { updateHash = true } = {}) {
+    const clean = portal === 'admin' || portal === 'viewer' ? portal : 'choose';
+    this.ui.loginPortal = clean;
+    this.ui.loginMode = this.needsInitialAdmin && clean === 'admin' ? 'setup' : 'login';
+    this.ui.loginError = null;
+    this.ui.loginNotice = null;
+    this.ui.loginPassword = '';
+    this.ui.loginConfirmPassword = '';
+    this.ui.loginCapsLock = false;
+    if (updateHash && typeof window !== 'undefined') {
+      const targetHash = clean === 'admin' ? '#/admin-login' : clean === 'viewer' ? '#/viewer-login' : '#/';
+      if (window.location.hash !== targetHash) {
+        window.location.hash = targetHash;
+      }
+    }
+    this.notify();
+  }
+
+  async signInWithGoogleSql(portal) {
+    const cleanPortal = portal === 'admin' || portal === 'viewer' ? portal : this.ui.loginPortal;
+    if (cleanPortal !== 'admin' && cleanPortal !== 'viewer') {
+      return { ok: false, error: 'Please select either the Admin Login or Viewer Login page first.' };
+    }
     try {
       const { idToken } = await signInWithGooglePopup();
       const res = await fetch('/api/auth/google', {
@@ -1596,6 +1629,7 @@ class NetGuardStore {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${idToken}`,
         },
+        body: JSON.stringify({ portal: cleanPortal }),
       });
       const data = await res.json();
       if (!res.ok || !data.user) {
@@ -1608,7 +1642,7 @@ class NetGuardStore {
       this.dbBootstrapLoaded = true;
       this.ui.loginError = null;
       this.ui.loginNotice = null;
-      this._appendAudit(data.user.username, data.user.role, 'Auth', 'GoogleSignInSucceeded', `Authenticated via Google (${data.user.email}).`);
+      this._appendAudit(data.user.username, data.user.role, 'Auth', 'GoogleSignInSucceeded', `Authenticated via Google on ${cleanPortal} portal (${data.user.email}).`);
       this.notify();
       void this._postAuthHydration();
       return { ok: true };
@@ -1620,75 +1654,21 @@ class NetGuardStore {
     }
   }
 
-  async enterEvaluationSandbox(role = 'Admin') {
-    const salt = generateSaltHex();
-    const secret = generateSaltHex(12);
-    const hash = await hashPasswordPbkdf2(secret, salt);
-    this.currentUser = {
-      id: `sandbox-${role.toLowerCase()}`,
-      username: `sandbox.${role.toLowerCase()}`,
-      displayName: `Sandbox ${role}`,
-      email: `${role.toLowerCase()}@netguard.local`,
-      role,
-      provider: 'sandbox',
-      approved: true,
-      lockedUntil: null,
-      failedAttempts: 0,
-      passwordSalt: salt,
-      passwordHash: hash,
-      createdAt: Date.now(),
-      lastLoginAt: Date.now(),
-    };
-    this.sessionToken = null;
-    this.authModeSource = 'sandbox';
-    this.ui.loginError = null;
-    this.ui.loginNotice = null;
-    // Seed ephemeral sample records for sandbox demo across all 4 features
-    const nowIso = new Date().toISOString();
-    this.activeSessions = [
-      {
-        id: 'sbx-current',
-        userId: this.currentUser.id,
-        username: this.currentUser.username,
-        email: this.currentUser.email,
-        role,
-        deviceLabel: 'Current Browser · Sandbox',
-        isCurrent: true,
-        createdAt: nowIso,
-        expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
-      },
-      ...(role === 'Admin'
-        ? [{
-            id: 'sbx-mobile',
-            userId: 'sandbox-analyst',
-            username: 'sandbox.analyst',
-            email: 'analyst@netguard.local',
-            role: 'Analyst',
-            deviceLabel: 'Safari · iPhone (Demo)',
-            isCurrent: false,
-            createdAt: new Date(Date.now() - 18 * 60_000).toISOString(),
-            expiresAt: new Date(Date.now() + 72_000_000).toISOString(),
-          }]
-        : []),
-    ];
-    this.sseStatus = 'live';
-    this._appendAudit(this.currentUser.username, role, 'Auth', 'SandboxSessionStarted', `Entered evaluation sandbox with ${role} role.`);
-    this._startLiveTelemetry();
-    this._startCurrentNetworkProbe();
-    this.notify();
-  }
-
   async createInitialAdmin(username, displayName, email, password) {
-    return this.registerUser(username, displayName, email, password, true);
+    return this.registerUser(username, displayName, email, password, true, 'admin');
   }
 
-  async login(identifier, password, remember = false) {
+  async login(identifier, password, remember = false, portal) {
     const cleanId = String(identifier || '').trim();
+    const cleanPortal = portal === 'admin' || portal === 'viewer' ? portal : this.ui.loginPortal;
+    if (cleanPortal !== 'admin' && cleanPortal !== 'viewer') {
+      return { ok: false, error: 'Please select either the Admin Login or Viewer Login page first.' };
+    }
     try {
       const res = await fetch('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ identifier: cleanId, password, remember }),
+        body: JSON.stringify({ identifier: cleanId, password, remember, portal: cleanPortal }),
       });
       const data = await res.json();
       if (!res.ok || !data.user || !data.token) {
@@ -1705,7 +1685,7 @@ class NetGuardStore {
         if (remember) localStorage.setItem(STORAGE_KEYS.rememberedUser, cleanId);
         else localStorage.removeItem(STORAGE_KEYS.rememberedUser);
       } catch {}
-      this._appendAudit(data.user.username, data.user.role, 'Auth', 'LoginSucceeded', 'Authenticated against Cloud SQL database.');
+      this._appendAudit(data.user.username, data.user.role, 'Auth', 'LoginSucceeded', `Authenticated on ${cleanPortal} portal against Cloud SQL database.`);
       this.notify();
       void this._postAuthHydration();
       return { ok: true };
@@ -1714,7 +1694,8 @@ class NetGuardStore {
     }
   }
 
-  async registerUser(username, displayName, email, password, autoSignInIfAdmin = false) {
+  async registerUser(username, displayName, email, password, autoSignInIfAdmin = false, portal = 'viewer') {
+    const cleanPortal = portal === 'admin' || portal === 'viewer' ? portal : 'viewer';
     try {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
@@ -1724,6 +1705,7 @@ class NetGuardStore {
           displayName: String(displayName || '').trim(),
           email: String(email || '').trim(),
           password,
+          portal: cleanPortal,
         }),
       });
       const data = await res.json();
@@ -1818,7 +1800,11 @@ class NetGuardStore {
     this.captureSaveNotice = null;
     this.ui.commandPaletteOpen = false;
     this.ui.shortcutsOpen = false;
+    this.ui.loginPortal = 'choose';
     this.ui.loginMode = this.needsInitialAdmin ? 'setup' : 'login';
+    if (typeof window !== 'undefined' && window.location.hash !== '#/') {
+      window.location.hash = '#/';
+    }
     this.notify();
   }
 
