@@ -3,8 +3,180 @@ import { DEFAULT_SIMULATION_CONFIGS } from '../core/simulator.js';
 import { downloadTextFile, esc, icon } from '../dom.js';
 import { store } from '../state.js';
 
+function renderRttSparkline(history) {
+  if (!Array.isArray(history) || history.length === 0) {
+    return `<div class="inset-box text-xs text-subtle text-center" style="padding:24px">Waiting for first live RTT probe...</div>`;
+  }
+  const w = 520;
+  const h = 92;
+  const pad = 10;
+  const vals = history.map((x) => x.rttMs);
+  const maxVal = Math.max(10, ...vals);
+  const minVal = 0;
+  const stepX = history.length > 1 ? (w - pad * 2) / (history.length - 1) : 0;
+  const pts = history.map((p, i) => {
+    const x = history.length > 1 ? pad + i * stepX : w / 2;
+    const y = h - pad - ((p.rttMs - minVal) / Math.max(1, maxVal - minVal)) * (h - pad * 2);
+    return `${x.toFixed(1)},${y.toFixed(1)}`;
+  });
+  const areaPts = history.length > 1
+    ? `${pad},${h - pad} ${pts.join(' ')} ${(pad + (history.length - 1) * stepX).toFixed(1)},${h - pad}`
+    : `${pad},${h - pad} ${w - pad},${h - pad}`;
+
+  return `
+    <svg viewBox="0 0 ${w} ${h}" class="net-spark-svg" role="img" aria-label="Real-time server latency sparkline">
+      <polygon points="${areaPts}" fill="rgba(14, 165, 233, 0.16)" />
+      <polyline points="${pts.join(' ')}" fill="none" stroke="#0ea5e9" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+      ${history
+        .map((p, i) => {
+          const x = history.length > 1 ? pad + i * stepX : w / 2;
+          const y = h - pad - ((p.rttMs - minVal) / Math.max(1, maxVal - minVal)) * (h - pad * 2);
+          return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.6" fill="#0ea5e9"><title>${p.rttMs} ms</title></circle>`;
+        })
+        .join('')}
+    </svg>`;
+}
+
+function renderCurrentNetworkTab() {
+  const net = store.currentNetStats;
+  const connLabel = net.effectiveType !== 'unknown' ? net.effectiveType.toUpperCase() : 'Browser Managed';
+  const lastAt = net.lastProbeAt ? new Date(net.lastProbeAt).toLocaleTimeString() : 'Pending';
+  const kbTotal = (net.totalResourceBytes / 1024).toFixed(1);
+
+  return `
+    <div class="stack">
+      <div class="card flex-between">
+        <div class="inline-row" style="align-items:flex-start;flex:1;min-width:220px">
+          ${icon('radio', 'ng-icon text-emerald')}
+          <div>
+            <div class="text-sm font-semibold text-primary">Current Network Activity (Real Browser Telemetry)</div>
+            <p class="text-xs text-subtle" style="margin-top:2px">
+              Measured directly from your active network link and this browser tab using <code>navigator.connection</code>, live server HTTP RTT probes, and <code>PerformanceResourceTiming</code>.
+              Raw Layer-2 packet capture across other LAN devices requires OS drivers (SharpPcap/Npcap) in the C# <strong>NetGuard.PacketCapture</strong> desktop library.
+            </p>
+          </div>
+        </div>
+        <div class="toolbar-group">
+          <button type="button" class="btn btn-primary" data-action="live-probe-now">
+            ${icon('refresh', 'ng-icon ng-icon-sm')}
+            <span>Probe Now</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="kpi-grid">
+        <div class="card">
+          <div class="kpi-label">Live Server RTT</div>
+          <div class="kpi-value">${net.rttMs !== null ? `${net.rttMs} ms` : '--'}</div>
+          <div class="kpi-sub">${net.probeOk ? `Avg ${net.avgRttMs ?? '--'} ms · Updated ${esc(lastAt)}` : 'Waiting for probe'}</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label">Connection Profile</div>
+          <div class="kpi-value" style="font-size:20px">${esc(connLabel)}</div>
+          <div class="kpi-sub">${net.connectionType !== 'unknown' ? `Link: ${esc(net.connectionType)}` : 'Standard browser network'}</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label">Est. Downlink</div>
+          <div class="kpi-value">${net.downlinkMbps !== null ? `${net.downlinkMbps} Mb/s` : 'N/A'}</div>
+          <div class="kpi-sub">${net.saveData ? 'Data Saver ON' : 'Reported by browser API'}</div>
+        </div>
+        <div class="card">
+          <div class="kpi-label">Observed Requests</div>
+          <div class="kpi-value">${net.resources.length}</div>
+          <div class="kpi-sub">${kbTotal} KB transferred in tab</div>
+        </div>
+        <div class="card kpi-card-last">
+          <div class="kpi-label">RTT Range</div>
+          <div class="kpi-value" style="font-size:20px">${net.minRttMs !== null ? `${net.minRttMs}-${net.maxRttMs} ms` : '--'}</div>
+          <div class="kpi-sub">${net.probeCount} live probes completed</div>
+        </div>
+      </div>
+
+      <div class="card stack-sm">
+        <div class="flex-between">
+          <h3 class="card-title">Real-Time Latency to NetGuard Server (Last ${net.rttHistory.length} Probes)</h3>
+          <span class="font-mono text-11 text-subtle">Probing every 4s</span>
+        </div>
+        ${renderRttSparkline(net.rttHistory)}
+      </div>
+
+      <div class="card" style="padding:0;overflow:hidden">
+        <div class="flex-between" style="padding:14px 16px;border-bottom:1px solid var(--border)">
+          <h3 class="card-title">Recent Live HTTP/HTTPS Requests from This Browser</h3>
+          <span class="font-mono text-11 text-subtle">${net.resources.length} entries</span>
+        </div>
+        <div class="table-wrap table-scroll-lg" style="max-height:420px">
+          <table class="ng-table padded">
+            <thead style="position:sticky;top:0;background:var(--bg-surface-muted);z-index:2">
+              <tr>
+                <th>Resource / Endpoint</th>
+                <th>Type</th>
+                <th>Protocol</th>
+                <th class="text-right">Size</th>
+                <th class="text-right">Duration</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${
+                net.resources.length === 0
+                  ? `<tr><td colspan="5" class="text-center text-subtle" style="padding:24px">No resource entries recorded yet. Click Probe Now.</td></tr>`
+                  : net.resources
+                      .map(
+                        (r) => `
+                    <tr>
+                      <td class="font-mono text-primary" title="${esc(r.fullUrl)}">${esc(r.name)}</td>
+                      <td class="text-subtle">${esc(r.initiatorType)}</td>
+                      <td class="font-mono text-sky">${esc(r.protocol || '-')}</td>
+                      <td class="text-right font-mono text-muted tabular-nums">${r.transferSize > 0 ? `${r.transferSize.toLocaleString()} B` : 'cached'}</td>
+                      <td class="text-right font-mono text-muted tabular-nums">${r.duration} ms</td>
+                    </tr>`
+                      )
+                      .join('')
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 export function renderLiveMonitoringPage() {
-  const { records, watchlist, simState, authModeSource, captureSaveNotice } = store;
+  const {
+    records,
+    watchlist,
+    simState,
+    authModeSource,
+    captureSaveNotice,
+    liveFeedEnabled,
+    spikeAlert,
+    currentPps,
+    currentNetStats,
+    selectedSpikeScenario,
+  } = store;
+  const activeTab = store.ui.liveTab === 'network' ? 'network' : 'stream';
+
+  const tabBar = `
+    <div class="toolbar">
+      <div class="seg-tabs" role="tablist" aria-label="Monitoring modes">
+        <button type="button" role="tab" aria-selected="${activeTab === 'stream'}" class="seg-tab ${activeTab === 'stream' ? 'active' : ''}" data-action="live-tab" data-tab="stream">
+          Live Traffic &amp; Spike Stream
+        </button>
+        <button type="button" role="tab" aria-selected="${activeTab === 'network'}" class="seg-tab ${activeTab === 'network' ? 'active' : ''}" data-action="live-tab" data-tab="network">
+          Current Network (Browser Telemetry)
+        </button>
+      </div>
+      <div class="live-metric-strip">
+        <span class="live-metric-item">Rate: <strong>${currentPps} pkt/s</strong></span>
+        <span class="live-metric-item">RTT: <strong>${currentNetStats.rttMs !== null ? `${currentNetStats.rttMs} ms` : '--'}</strong></span>
+        <span class="live-metric-item">Queue: <strong>${records.length} pkts</strong></span>
+      </div>
+    </div>`;
+
+  if (activeTab === 'network') {
+    return `<div class="stack">${tabBar}${renderCurrentNetworkTab()}</div>`;
+  }
+
   const search = store.ui.liveSearch || '';
   const protoFilter = store.ui.liveProtocol || 'ALL';
   const ipVerFilter = store.ui.liveIpVer || 'ALL';
@@ -46,18 +218,34 @@ export function renderLiveMonitoringPage() {
 
   return `
     <div class="stack">
+      ${tabBar}
+
       <div class="card flex-between">
         <div class="inline-row" style="align-items:flex-start;flex:1;min-width:220px">
-          ${icon('shieldAlert', 'ng-icon text-amber')}
+          ${icon('activity', `ng-icon ${spikeAlert ? 'text-rose' : liveFeedEnabled ? 'text-emerald' : 'text-amber'}`)}
           <div>
-            <div class="text-sm font-semibold text-primary">Browser Live Monitoring: Simulated &amp; Imported Packet Stream</div>
+            <div class="text-sm font-semibold text-primary">Live Artificial Traffic Stream &amp; Class Demo Spike Generator</div>
             <p class="text-xs text-subtle" style="margin-top:2px">
-              Direct OS raw-socket packet capture (SharpPcap/Npcap) lives in the C# <strong>NetGuard.PacketCapture</strong> library.
-              This console streams real ingested records and lets you archive snapshots straight to SQL.
+              Continuously emits live traffic across <strong>28 campus dual-stack devices</strong> for real-time presentation.
+              Raw OS NIC capture (SharpPcap/Npcap) lives in C# <strong>NetGuard.PacketCapture</strong> for Windows Desktop.
             </p>
           </div>
         </div>
         <div class="toolbar-group">
+          <select id="ng-live-spike-kind" class="select" style="width:auto" aria-label="Spike scenario">
+            ${['SYN Flood', 'DDoS Spike', 'Port Scan', 'Abnormal Rate']
+              .map((s) => `<option value="${esc(s)}" ${selectedSpikeScenario === s ? 'selected' : ''}>${esc(s)}</option>`)
+              .join('')}
+          </select>
+          ${
+            spikeAlert
+              ? `<button type="button" class="btn btn-amber" data-action="live-calm-spike">${icon('check', 'ng-icon ng-icon-sm')}<span>Calm Spike</span></button>`
+              : `<button type="button" class="btn btn-spike-trigger" data-action="live-trigger-spike">${icon('zap', 'ng-icon ng-icon-sm')}<span>Trigger Traffic Spike</span></button>`
+          }
+          <button type="button" class="btn" data-action="live-toggle-ambient">
+            ${icon(liveFeedEnabled ? 'pause' : 'play', 'ng-icon ng-icon-sm')}
+            <span>${liveFeedEnabled ? 'Pause Ambient' : 'Resume Ambient'}</span>
+          </button>
           ${
             authModeSource !== 'sandbox'
               ? `<button type="button" class="btn" data-action="live-save-sql">
@@ -68,8 +256,8 @@ export function renderLiveMonitoringPage() {
           }
           ${
             simState === 'running'
-              ? `<button type="button" class="btn btn-amber" data-action="live-pause-sim">${icon('pause', 'ng-icon ng-icon-sm')}<span>Pause Stream</span></button>`
-              : `<button type="button" class="btn btn-primary" data-action="live-gen-sim">${icon('play', 'ng-icon ng-icon-sm')}<span>Generate Live Traffic</span></button>`
+              ? `<button type="button" class="btn btn-amber" data-action="live-pause-sim">${icon('pause', 'ng-icon ng-icon-sm')}<span>Pause Burst</span></button>`
+              : `<button type="button" class="btn btn-primary" data-action="live-gen-sim">${icon('play', 'ng-icon ng-icon-sm')}<span>Generate Normal Burst</span></button>`
           }
         </div>
       </div>
@@ -97,8 +285,8 @@ export function renderLiveMonitoringPage() {
 
             <select id="ng-live-ipver" class="select" style="width:auto">
               <option value="ALL" ${ipVerFilter === 'ALL' ? 'selected' : ''}>IPv4 + IPv6</option>
-              <option value="IPv4" ${ipVerFilter === 'IPv4' ? 'selected' : ''}>IPv4 Only</option>
-              <option value="IPv6" ${ipVerFilter === 'IPv6' ? 'selected' : ''}>IPv6 Only</option>
+              <option value="4" ${String(ipVerFilter) === '4' ? 'selected' : ''}>IPv4 Only</option>
+              <option value="6" ${String(ipVerFilter) === '6' ? 'selected' : ''}>IPv6 Only</option>
             </select>
 
             <div class="seg-tabs" style="padding:2px">
@@ -125,7 +313,7 @@ export function renderLiveMonitoringPage() {
           ${chip('UDP', protoFilter === 'UDP', 'live-chip-proto', 'UDP')}
           ${chip('DNS', protoFilter === 'DNS', 'live-chip-proto', 'DNS')}
           ${chip('HTTPS', protoFilter === 'HTTPS', 'live-chip-proto', 'HTTPS')}
-          ${chip('IPv6', ipVerFilter === 'IPv6', 'live-chip-ipver', 'IPv6')}
+          ${chip('IPv6', String(ipVerFilter) === '6', 'live-chip-ipver', '6')}
           ${chip('Watchlist Only', watchlistOnly, 'live-chip-watch', 'TOGGLE')}
           <span class="text-xs font-mono text-subtle" style="margin-left:auto">${filtered.length} shown</span>
         </div>
@@ -153,9 +341,10 @@ export function renderLiveMonitoringPage() {
                       .map((r) => {
                         const isExp = expandedId === r.id;
                         const onWatch = watchlistIps.has(r.sourceIp) || watchlistIps.has(r.destinationIp);
+                        const isAnom = r.label === 'Anomalous';
                         const colSpan = mode === 'Detailed' ? 9 : mode === 'Standard' ? 7 : 5;
                         return `
-                          <tr class="clickable ${onWatch ? 'watchlist-row' : ''}" data-action="live-expand" data-rec-id="${esc(r.id)}">
+                          <tr class="clickable ${onWatch || isAnom ? 'watchlist-row' : ''}" data-action="live-expand" data-rec-id="${esc(r.id)}">
                             <td class="font-mono text-subtle whitespace-nowrap">${esc(new Date(r.timestamp).toLocaleTimeString())}</td>
                             <td class="font-mono text-primary whitespace-nowrap">${esc(r.sourceIp)}:${r.sourcePort}</td>
                             <td class="font-mono text-primary whitespace-nowrap">${esc(r.destinationIp)}:${r.destinationPort}</td>
@@ -175,7 +364,7 @@ export function renderLiveMonitoringPage() {
                                           .filter(([, v]) => Boolean(v))
                                           .map(([k]) => k.toUpperCase())
                                           .join(',') || '-'
-                                  )}</td><td class="text-subtle">${esc(r.label ?? '-')}</td>`
+                                  )}</td><td class="${isAnom ? 'text-rose font-semibold' : 'text-subtle'}">${esc(r.label ?? '-')}</td>`
                                 : ''
                             }
                           </tr>
@@ -186,7 +375,7 @@ export function renderLiveMonitoringPage() {
                               <td colspan="${colSpan}">
                                 <div class="grid-4" style="gap:10px">
                                   <div><span class="text-subtle">Packet ID:</span> ${esc(r.id)}</div>
-                                  <div><span class="text-subtle">IP Version:</span> ${esc(r.ipVersion)}</div>
+                                  <div><span class="text-subtle">IP Version:</span> IPv${esc(r.ipVersion)}</div>
                                   <div><span class="text-subtle">VLAN ID:</span> ${esc(r.vlanId ?? 'None')}</div>
                                   <div><span class="text-subtle">Payload Policy:</span> Metadata Only (no raw capture)</div>
                                 </div>
@@ -206,6 +395,37 @@ export function renderLiveMonitoringPage() {
 }
 
 export function bindLiveMonitoringPage(root) {
+  root.querySelectorAll('[data-action="live-tab"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.ui.liveTab = btn.getAttribute('data-tab') || 'stream';
+      if (store.ui.liveTab === 'network') void store.probeCurrentNetworkNow();
+      store.notify();
+    });
+  });
+
+  root.querySelector('[data-action="live-probe-now"]')?.addEventListener('click', () => {
+    void store.probeCurrentNetworkNow();
+  });
+
+  const spikeSelect = root.querySelector('#ng-live-spike-kind');
+  if (spikeSelect) {
+    spikeSelect.addEventListener('change', () => {
+      store.selectedSpikeScenario = spikeSelect.value;
+    });
+  }
+
+  root.querySelector('[data-action="live-trigger-spike"]')?.addEventListener('click', () => {
+    store.triggerTrafficSpike(store.selectedSpikeScenario || 'SYN Flood');
+  });
+
+  root.querySelector('[data-action="live-calm-spike"]')?.addEventListener('click', () => {
+    store.calmTrafficSpike();
+  });
+
+  root.querySelector('[data-action="live-toggle-ambient"]')?.addEventListener('click', () => {
+    store.toggleLiveFeed();
+  });
+
   const searchEl = root.querySelector('#ng-live-search');
   if (searchEl) {
     searchEl.addEventListener('input', () => {
@@ -225,7 +445,7 @@ export function bindLiveMonitoringPage(root) {
   const ipVerEl = root.querySelector('#ng-live-ipver');
   if (ipVerEl) {
     ipVerEl.addEventListener('change', () => {
-      store.ui.liveIpVer = ipVerEl.value;
+      store.ui.liveIpVer = ipVerEl.value === 'ALL' ? 'ALL' : Number(ipVerEl.value);
       store.notify();
     });
   }
@@ -250,7 +470,7 @@ export function bindLiveMonitoringPage(root) {
 
   root.querySelectorAll('[data-action="live-chip-ipver"]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const val = btn.getAttribute('data-val') || 'ALL';
+      const val = Number(btn.getAttribute('data-val')) || 'ALL';
       store.ui.liveIpVer = store.ui.liveIpVer === val ? 'ALL' : val;
       store.notify();
     });
@@ -298,7 +518,7 @@ export function bindLiveMonitoringPage(root) {
 
   const genSim = root.querySelector('[data-action="live-gen-sim"]');
   if (genSim) {
-    genSim.addEventListener('click', () => store.startSimulation(DEFAULT_SIMULATION_CONFIGS['Normal Traffic']));
+    genSim.addEventListener('click', () => store.startSimulation(DEFAULT_SIMULATION_CONFIGS['Normal']));
   }
 
   const expBtn = root.querySelector('[data-action="live-export"]');

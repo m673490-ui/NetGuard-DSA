@@ -18,7 +18,12 @@ import {
   hashPasswordPbkdf2,
   validatePasswordStrength,
 } from './core/security.js';
-import { createSeededBaselineRecords, DEFAULT_SIMULATION_CONFIGS, generateSimulationPacket } from './core/simulator.js';
+import {
+  createSeededBaselineRecords,
+  DEFAULT_SIMULATION_CONFIGS,
+  generateAmbientPacketBatch,
+  generateSimulationPacket,
+} from './core/simulator.js';
 import { getFreshGoogleToken, signInWithGooglePopup, signOutGoogle } from './firebaseClient.js';
 
 export function isValidIpOrCidrClient(raw) {
@@ -123,7 +128,7 @@ class NetGuardStore {
       this.flowEngine.ingest(r);
     }
     this.auditList.prepend(
-      createAuditEntry('system', 'System', 'Ingestion', 'SeededBaselineLoaded', 'Loaded 36 deterministic dual-stack baseline packets.')
+      createAuditEntry('system', 'System', 'Ingestion', 'SeededBaselineLoaded', `Loaded ${seed.length} deterministic dual-stack baseline packets across 28 campus devices.`)
     );
 
     // State
@@ -200,6 +205,48 @@ class NetGuardStore {
     this.widgets = Array.isArray(savedWidgets) ? savedWidgets : DEFAULT_WIDGETS.map((w) => ({ ...w }));
     this.refreshIntervalSec = 2;
 
+    // Live Ambient Stream & Sudden Traffic Spike Alert Engine
+    this.liveFeedEnabled = true;
+    this.spikeAlert = null;
+    this.spikeAudioEnabled = false;
+    this.selectedSpikeScenario = 'SYN Flood';
+    this.currentPps = 3;
+    this.baselinePps = 3;
+    this.totalBytesIngested = seed.reduce((sum, r) => sum + (Number(r.packetSize) || 0), 0);
+    this._liveSeq = 0;
+    this._liveTickerTimer = null;
+    this._windowPacketTimestamps = [];
+    const initNow = Date.now();
+    this.liveRateHistory = Array.from({ length: 12 }, (_, idx) => {
+      const ts = initNow - (12 - idx) * 2000;
+      const lbl = new Date(ts).toLocaleTimeString([], { hour12: false, minute: '2-digit', second: '2-digit' });
+      return {
+        label: lbl,
+        value: 2 + (idx % 3),
+        bytes: 1400 + (idx % 4) * 520,
+        isSpike: false,
+      };
+    });
+
+    // Real Current Network Browser Telemetry (honest browser APIs)
+    this.currentNetStats = {
+      rttMs: null,
+      avgRttMs: null,
+      minRttMs: null,
+      maxRttMs: null,
+      downlinkMbps: null,
+      effectiveType: 'unknown',
+      connectionType: 'unknown',
+      saveData: false,
+      rttHistory: [],
+      lastProbeAt: null,
+      probeOk: false,
+      probeCount: 0,
+      resources: [],
+      totalResourceBytes: 0,
+    };
+    this._netProbeTimer = null;
+
     // Simulator
     this.simConfig = { ...DEFAULT_SIMULATION_CONFIGS['SYN Flood'] };
     this.simState = 'idle';
@@ -237,6 +284,7 @@ class NetGuardStore {
       liveWatchlistOnly: false,
       livePaused: false,
       liveExpandedId: null,
+      liveTab: 'stream',
       commandPaletteOpen: false,
       commandQuery: '',
       shortcutsOpen: false,
@@ -252,6 +300,7 @@ class NetGuardStore {
       topoTarget: '',
       topoTraversal: 'BFS',
       devSearch: '',
+      devRoleFilter: 'ALL',
       devSelectedIp: '',
       auditCatFilter: 'ALL',
       backupMessage: null,
@@ -409,6 +458,8 @@ class NetGuardStore {
       this.currentUser.role === 'Admin' ? this.loadAdminUsers() : Promise.resolve(),
     ]);
     this._startAdminPoll();
+    this._startLiveTelemetry();
+    this._startCurrentNetworkProbe();
     void this._connectSse();
   }
 
@@ -543,6 +594,274 @@ class NetGuardStore {
     }
   }
 
+  _canSafeBackgroundNotify() {
+    if (typeof document === 'undefined') return true;
+    if (this.ui.commandPaletteOpen || this.ui.shortcutsOpen) return false;
+    const el = document.activeElement;
+    if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT')) {
+      return false;
+    }
+    return true;
+  }
+
+  _playSpikeChime() {
+    if (!this.spikeAudioEnabled || typeof window === 'undefined') return;
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(660, ctx.currentTime);
+      osc.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.14);
+      gain.gain.setValueAtTime(0.06, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.28);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start();
+      osc.stop(ctx.currentTime + 0.3);
+      setTimeout(() => { try { ctx.close(); } catch {} }, 400);
+    } catch {}
+  }
+
+  setRefreshInterval(sec) {
+    const clean = [1, 2, 5].includes(Number(sec)) ? Number(sec) : 2;
+    this.refreshIntervalSec = clean;
+    if (this.currentUser) this._startLiveTelemetry();
+    this.notify();
+  }
+
+  toggleLiveFeed() {
+    this.liveFeedEnabled = !this.liveFeedEnabled;
+    if (this.liveFeedEnabled) {
+      this.ui.dashPaused = false;
+      this.ui.livePaused = false;
+    }
+    this.notify();
+  }
+
+  toggleSpikeAudio() {
+    this.spikeAudioEnabled = !this.spikeAudioEnabled;
+    if (this.spikeAudioEnabled) this._playSpikeChime();
+    this.notify();
+  }
+
+  dismissSpikeAlert() {
+    this.spikeAlert = null;
+    this.notify();
+  }
+
+  triggerTrafficSpike(kind = 'SYN Flood') {
+    const validKind = DEFAULT_SIMULATION_CONFIGS[kind] ? kind : 'SYN Flood';
+    this.selectedSpikeScenario = validKind;
+    const baseCfg = { ...DEFAULT_SIMULATION_CONFIGS[validKind] };
+    // Make classroom burst crisp and unmistakable
+    baseCfg.packetsPerSecond = Math.max(28, baseCfg.packetsPerSecond || 30);
+    baseCfg.packetCount = Math.max(40, Math.min(72, baseCfg.packetCount || 48));
+
+    const now = Date.now();
+    const observedPps = Math.max(32, Math.round(baseCfg.packetsPerSecond * 1.35));
+    const zEst = Number(Math.max(4.2, (observedPps - Math.max(1, this.baselinePps)) / 2.4).toFixed(2));
+    this.currentPps = observedPps;
+
+    const spikeMsg = `Sudden ${validKind} surge detected (${observedPps} pkt/s vs ${this.baselinePps.toFixed(1)} baseline).`;
+    this.spikeAlert = {
+      id: `spike-${now}`,
+      kind: validKind,
+      sourceIp: baseCfg.sourceIp,
+      targetIp: baseCfg.destinationIp,
+      observedPps,
+      baselinePps: Number(this.baselinePps.toFixed(1)),
+      zScore: zEst,
+      message: spikeMsg,
+      timestamp: now,
+    };
+
+    const labelTime = new Date(now).toLocaleTimeString([], { hour12: false, minute: '2-digit', second: '2-digit' });
+    this.liveRateHistory = [
+      ...this.liveRateHistory.slice(-11),
+      { label: labelTime, value: observedPps, bytes: observedPps * baseCfg.packetSize, isSpike: true },
+    ];
+
+    this.notifications = [
+      {
+        id: `notif-spike-${now}`,
+        timestamp: now,
+        severity: 'Critical',
+        title: `Traffic Spike: ${validKind}`,
+        message: `${baseCfg.sourceIp} -> ${baseCfg.destinationIp} (${observedPps} pkt/s, Z=${zEst})`,
+        read: false,
+        alertId: this.alerts[0]?.id || '',
+      },
+      ...this.notifications.slice(0, 40),
+    ];
+
+    this._playSpikeChime();
+
+    // Ensure ambient feed isn't hiding the demo spike
+    this.ui.dashPaused = false;
+    this.ui.livePaused = false;
+    this._showLiveToast(`Traffic Spike Alert: ${validKind} from ${baseCfg.sourceIp}`);
+
+    try {
+      this.startSimulation(baseCfg);
+    } catch {
+      // Viewers can still visually demonstrate spike packets & alerts locally without mutating SQL
+      const burst = Array.from({ length: 24 }, (_, i) => generateSimulationPacket(baseCfg, i, now));
+      this.ingestRecords(burst, 'SimulatorStream');
+    }
+  }
+
+  calmTrafficSpike() {
+    if (this.simState === 'running') {
+      this.stopSimulation();
+    }
+    this.spikeAlert = null;
+    this.currentPps = Math.max(2, Math.round(this.baselinePps));
+    this.notify();
+  }
+
+  _startLiveTelemetry() {
+    this._stopLiveTelemetry();
+    if (!this.currentUser) return;
+    const ms = Math.max(1000, (this.refreshIntervalSec || 2) * 1000);
+    this._liveTickerTimer = window.setInterval(() => {
+      if (!this.currentUser || !this.liveFeedEnabled || this.ui.dashPaused || this.ui.livePaused) {
+        return;
+      }
+      const now = Date.now();
+      const count = 2 + Math.floor(Math.random() * 4);
+      const batch = generateAmbientPacketBatch(this._liveSeq, now, count);
+      this._liveSeq += count;
+      const bytesInBatch = batch.reduce((s, r) => s + r.packetSize, 0);
+
+      // Rolling PPS & baseline
+      this._windowPacketTimestamps.push({ ts: now, count });
+      const cutoff = now - 10_000;
+      this._windowPacketTimestamps = this._windowPacketTimestamps.filter((x) => x.ts >= cutoff);
+      const recentCount = this._windowPacketTimestamps.reduce((s, x) => s + x.count, 0);
+      const pps = Math.max(1, Math.round(recentCount / Math.max(1, this.refreshIntervalSec * 2.5)));
+      if (!this.spikeAlert && this.simState !== 'running') {
+        this.currentPps = Math.max(2, Math.round(count / Math.max(1, this.refreshIntervalSec)));
+        this.baselinePps = Number((this.baselinePps * 0.85 + this.currentPps * 0.15).toFixed(1));
+      }
+
+      const labelTime = new Date(now).toLocaleTimeString([], { hour12: false, minute: '2-digit', second: '2-digit' });
+      this.liveRateHistory = [
+        ...this.liveRateHistory.slice(-11),
+        {
+          label: labelTime,
+          value: this.simState === 'running' ? Math.max(this.currentPps, pps) : this.currentPps,
+          bytes: bytesInBatch,
+          isSpike: Boolean(this.spikeAlert || this.simState === 'running'),
+        },
+      ];
+
+      this.ingestRecords(batch, 'AmbientLive', { silent: !this._canSafeBackgroundNotify() });
+    }, ms);
+  }
+
+  _stopLiveTelemetry() {
+    if (this._liveTickerTimer) {
+      window.clearInterval(this._liveTickerTimer);
+      this._liveTickerTimer = null;
+    }
+  }
+
+  async probeCurrentNetworkNow() {
+    if (typeof window === 'undefined') return;
+    const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection || null;
+    const effectiveType = conn?.effectiveType || 'unknown';
+    const downlinkMbps = typeof conn?.downlink === 'number' ? conn.downlink : null;
+    const connectionType = conn?.type || 'unknown';
+    const saveData = Boolean(conn?.saveData);
+
+    let rttMs = null;
+    let probeOk = false;
+    try {
+      const t0 = performance.now();
+      const res = await fetch(`/api/auth/bootstrap-status?_p=${Date.now()}`, { cache: 'no-store' });
+      if (res.ok) {
+        rttMs = Math.max(1, Math.round(performance.now() - t0));
+        probeOk = true;
+      }
+    } catch {
+      probeOk = false;
+    }
+
+    const prevHist = this.currentNetStats.rttHistory || [];
+    const nextHist = rttMs !== null ? [...prevHist.slice(-17), { ts: Date.now(), rttMs }] : prevHist;
+    const rttVals = nextHist.map((x) => x.rttMs);
+    const avgRttMs = rttVals.length > 0 ? Math.round(rttVals.reduce((s, v) => s + v, 0) / rttVals.length) : null;
+    const minRttMs = rttVals.length > 0 ? Math.min(...rttVals) : null;
+    const maxRttMs = rttVals.length > 0 ? Math.max(...rttVals) : null;
+
+    let resources = [];
+    let totalResourceBytes = 0;
+    try {
+      const rawEntries = performance.getEntriesByType('resource') || [];
+      totalResourceBytes = rawEntries.reduce((s, e) => s + (Number(e.transferSize) || 0), 0);
+      resources = rawEntries
+        .slice(-20)
+        .reverse()
+        .map((e) => {
+          let label = String(e.name || '');
+          try {
+            const u = new URL(label, window.location.origin);
+            label = u.origin === window.location.origin ? u.pathname + u.search : u.host + u.pathname;
+          } catch {}
+          return {
+            name: label.length > 48 ? `${label.slice(0, 45)}...` : label,
+            fullUrl: String(e.name || ''),
+            initiatorType: e.initiatorType || 'other',
+            transferSize: Number(e.transferSize) || 0,
+            duration: Math.round(Number(e.duration) || 0),
+            protocol: e.nextHopProtocol || '-',
+          };
+        });
+    } catch {}
+
+    this.currentNetStats = {
+      rttMs,
+      avgRttMs,
+      minRttMs,
+      maxRttMs,
+      downlinkMbps,
+      effectiveType,
+      connectionType,
+      saveData,
+      rttHistory: nextHist,
+      lastProbeAt: Date.now(),
+      probeOk,
+      probeCount: (this.currentNetStats.probeCount || 0) + 1,
+      resources,
+      totalResourceBytes,
+    };
+
+    if (this._canSafeBackgroundNotify()) {
+      this.notify();
+    }
+  }
+
+  _startCurrentNetworkProbe() {
+    this._stopCurrentNetworkProbe();
+    if (!this.currentUser) return;
+    void this.probeCurrentNetworkNow();
+    this._netProbeTimer = window.setInterval(() => {
+      if (this.currentUser && !this.ui.dashPaused) {
+        void this.probeCurrentNetworkNow();
+      }
+    }, 4000);
+  }
+
+  _stopCurrentNetworkProbe() {
+    if (this._netProbeTimer) {
+      window.clearInterval(this._netProbeTimer);
+      this._netProbeTimer = null;
+    }
+  }
+
   async signInWithGoogleSql() {
     try {
       const { idToken } = await signInWithGooglePopup();
@@ -629,6 +948,8 @@ class NetGuardStore {
     ];
     this.sseStatus = 'live';
     this._appendAudit(this.currentUser.username, role, 'Auth', 'SandboxSessionStarted', `Entered evaluation sandbox with ${role} role.`);
+    this._startLiveTelemetry();
+    this._startCurrentNetworkProbe();
     this.notify();
   }
 
@@ -736,7 +1057,10 @@ class NetGuardStore {
   async logout() {
     this.stopSimulation();
     this._stopAdminPoll();
+    this._stopLiveTelemetry();
+    this._stopCurrentNetworkProbe();
     this._disconnectSse();
+    this.spikeAlert = null;
     if (this.authModeSource === 'sql' && this.sessionToken) {
       try {
         const headers = await this._getAuthHeaders();
@@ -1259,11 +1583,12 @@ class NetGuardStore {
   }
 
   // Ingestion & Detection
-  ingestRecords(newRecords, sourceLabel) {
+  ingestRecords(newRecords, sourceLabel, options = {}) {
     if (!newRecords || newRecords.length === 0) return;
     for (const r of newRecords) {
       this.packetQueue.enqueue(r);
       this.flowEngine.ingest(r);
+      this.totalBytesIngested += Number(r.packetSize) || 0;
     }
     this.flowEngine.refreshStates(Date.now());
     this.records = this.packetQueue.toArray();
@@ -1284,8 +1609,31 @@ class NetGuardStore {
       this.alerts
     );
     this.lastZScoreResult = result.zScoreResult;
-    if (!result.zScoreResult.isAnomaly && newRecords.length <= 12) {
+    if (!result.zScoreResult.isAnomaly && newRecords.length <= 12 && sourceLabel !== 'SimulatorStream') {
       this.baselineCounts = [...this.baselineCounts.slice(-15), Math.max(3, newRecords.length)];
+    }
+
+    // Auto-raise sudden spike alert on genuine statistical anomaly burst
+    if (
+      sourceLabel === 'SimulatorStream' &&
+      result.zScoreResult.isAnomaly &&
+      !this.spikeAlert &&
+      newRecords.some((r) => r.label === 'Anomalous')
+    ) {
+      const sample = newRecords.find((r) => r.label === 'Anomalous') || newRecords[0];
+      const obs = Math.max(this.currentPps, result.zScoreResult.observed || newRecords.length * 4);
+      this.spikeAlert = {
+        id: `spike-${Date.now()}`,
+        kind: this._simRuntime?.cfg?.scenario || 'Traffic Surge',
+        sourceIp: sample.sourceIp,
+        targetIp: sample.destinationIp,
+        observedPps: obs,
+        baselinePps: Number(this.baselinePps.toFixed(1)),
+        zScore: Number(result.zScoreResult.zScore || 0),
+        message: `Abnormal surge detected: ${obs} pkt/s vs ${this.baselinePps.toFixed(1)} baseline.`,
+        timestamp: Date.now(),
+      };
+      this._playSpikeChime();
     }
 
     const prevIds = new Set(this.alerts.map((a) => a.id));
@@ -1314,7 +1662,7 @@ class NetGuardStore {
     }
 
     this.alerts = enriched;
-    if (sourceLabel !== 'SimulatorStream') {
+    if (sourceLabel !== 'SimulatorStream' && sourceLabel !== 'AmbientLive') {
       this._appendAudit(
         this.currentUser?.username ?? 'system',
         this.currentUser?.role ?? 'System',
@@ -1324,7 +1672,9 @@ class NetGuardStore {
       );
     }
     this._recomputeIntelligence();
-    this.notify();
+    if (!options.silent) {
+      this.notify();
+    }
   }
 
   recordCsvImport(entry) {

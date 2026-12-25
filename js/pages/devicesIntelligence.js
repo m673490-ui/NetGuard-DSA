@@ -13,13 +13,17 @@ const WEIGHT_FIELDS = [
 export function renderDevicesIntelligencePage() {
   const { devices, networkHealth, importanceWeights, watchlist } = store;
   const search = store.ui.devSearch || '';
+  const roleFilter = store.ui.devRoleFilter || 'ALL';
   const q = search.trim().toLowerCase();
-  const filtered = devices.filter(
-    (d) =>
+  const filtered = devices.filter((d) => {
+    if (roleFilter !== 'ALL' && d.category !== roleFilter) return false;
+    return (
+      !q ||
       d.ipAddress.toLowerCase().includes(q) ||
       d.hostname.toLowerCase().includes(q) ||
       d.category.toLowerCase().includes(q)
-  );
+    );
+  });
   const selected = devices.find((d) => d.ipAddress === store.ui.devSelectedIp) ?? filtered[0] ?? null;
   const newIp = store.ui.wlIp || '';
   const newClass = store.ui.wlClass || 'Suspicious';
@@ -50,11 +54,21 @@ export function renderDevicesIntelligencePage() {
       <div class="grid-12">
         <div class="col-lg-7 card">
           <div class="card-head" style="flex-wrap:wrap">
-            <h3 class="card-title">Device Inventory (${filtered.length})</h3>
+            <h3 class="card-title">Live Device Inventory (${filtered.length} / ${devices.length})</h3>
             <div class="input-icon-wrap" style="width:200px">
               ${icon('search', 'ng-icon ng-icon-sm input-icon')}
               <input id="ng-dev-search" class="input" type="text" placeholder="Search IP or host..." value="${esc(search)}" />
             </div>
+          </div>
+          <div class="quick-chips" style="margin-bottom:10px" role="group" aria-label="Filter devices by role">
+            ${['ALL', 'Gateway', 'Firewall', 'Server', 'Workstation', 'IoT', 'Unknown']
+              .map(
+                (r) => `
+              <button type="button" class="quick-chip ${roleFilter === r ? 'active' : ''}" data-action="dev-role-chip" data-role="${r}">
+                ${r === 'ALL' ? 'All Roles' : esc(r)}
+              </button>`
+              )
+              .join('')}
           </div>
           <div class="table-wrap table-scroll-lg">
             <table class="ng-table">
@@ -62,23 +76,32 @@ export function renderDevicesIntelligencePage() {
                 <tr>
                   <th>Host / IP</th>
                   <th>Role</th>
+                  <th class="text-right">Pkts</th>
+                  <th class="text-right">Volume</th>
+                  <th>Last Seen</th>
                   <th>Status</th>
-                  <th class="text-right">Importance</th>
+                  <th class="text-right">Score</th>
                 </tr>
               </thead>
               <tbody>
                 ${filtered
                   .map((d) => {
                     const statusTone = d.status === 'Offline' ? 'text-rose' : d.status === 'Suspicious' ? 'text-amber' : 'text-emerald';
+                    const pkts = (d.packetsSent || 0) + (d.packetsReceived || 0);
+                    const volKb = ((d.bytesTransferred || 0) / 1024).toFixed(1);
+                    const seen = d.lastSeen ? new Date(d.lastSeen).toLocaleTimeString([], { hour12: false }) : '--';
                     return `
                       <tr class="clickable ${selected?.ipAddress === d.ipAddress ? 'selected' : ''}" data-action="dev-select" data-ip="${esc(d.ipAddress)}">
                         <td>
                           <div class="font-semibold text-primary">${esc(d.hostname)}</div>
-                          <div class="font-mono text-11 text-subtle">${esc(d.ipAddress)} (${esc(d.ipVersion)})</div>
+                          <div class="font-mono text-11 text-subtle">${esc(d.ipAddress)} (IPv${esc(d.ipVersion)})</div>
                         </td>
                         <td class="text-muted">${esc(d.category)}</td>
+                        <td class="text-right font-mono text-primary tabular-nums">${pkts.toLocaleString()}</td>
+                        <td class="text-right font-mono text-muted tabular-nums whitespace-nowrap">${volKb} KB</td>
+                        <td class="font-mono text-11 text-subtle whitespace-nowrap">${esc(seen)}</td>
                         <td class="font-mono ${statusTone}">${esc(d.status)}</td>
-                        <td class="text-right font-mono font-semibold text-sky">${d.importance.totalScore}</td>
+                        <td class="text-right font-mono font-semibold text-sky tabular-nums">${d.importance.totalScore}</td>
                       </tr>`;
                   })
                   .join('')}
@@ -207,6 +230,13 @@ export function bindDevicesIntelligencePage(root) {
   root.querySelectorAll('[data-action="dev-select"]').forEach((row) => {
     row.addEventListener('click', () => {
       store.ui.devSelectedIp = row.getAttribute('data-ip') || '';
+      store.notify();
+    });
+  });
+
+  root.querySelectorAll('[data-action="dev-role-chip"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.ui.devRoleFilter = btn.getAttribute('data-role') || 'ALL';
       store.notify();
     });
   });

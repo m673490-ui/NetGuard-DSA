@@ -113,26 +113,81 @@ export function generateSimulationPacket(config, index, baseTimestamp = Date.now
   };
 }
 
-export function createSeededBaselineRecords(now = Date.now()) {
-  const basePairs = [
-    { src: '192.168.10.12', dst: '10.0.1.10', sport: 52310, dport: 443, proto: 'HTTPS', size: 780, vlan: 10, srcMac: '3C:22:FB:1A:02:11', dstMac: '00:50:56:C0:00:01' },
-    { src: '192.168.10.18', dst: '10.0.1.15', sport: 53420, dport: 443, proto: 'HTTPS', size: 920, vlan: 10, srcMac: '3C:22:FB:1A:02:18', dstMac: '00:50:56:C0:00:02' },
-    { src: '192.168.10.24', dst: '10.0.1.2', sport: 61004, dport: 53, proto: 'DNS', size: 94, vlan: 10, srcMac: 'AC:DE:48:00:11:22', dstMac: '00:50:56:C0:00:05' },
-    { src: '10.0.1.10', dst: '10.0.2.20', sport: 443, dport: 5432, proto: 'TCP', size: 512, vlan: 20, srcMac: '00:50:56:C0:00:01', dstMac: '00:50:56:C0:00:20' },
-    { src: '2001:db8:10::14', dst: '2001:db8:20::10', sport: 55100, dport: 443, proto: 'HTTPS', size: 680, vlan: 20, srcMac: '54:E1:AD:44:10:14', dstMac: '00:50:56:C0:00:30' },
-    { src: '2001:db8:10::14', dst: '2001:db8:10::1', sport: 0, dport: 0, proto: 'ICMPv6', size: 86, vlan: 10, srcMac: '54:E1:AD:44:10:14', dstMac: '00:50:56:C0:00:01' },
-    { src: '192.168.10.40', dst: '10.0.1.10', sport: 49812, dport: 443, proto: 'HTTPS', size: 610, vlan: 10, srcMac: 'B8:27:EB:99:10:40', dstMac: '00:50:56:C0:00:01' },
-    { src: '10.0.2.20', dst: '10.0.1.1', sport: 51900, dport: 123, proto: 'UDP', size: 76, vlan: 20, srcMac: '00:50:56:C0:00:20', dstMac: '00:50:56:C0:00:01' },
-  ];
+export const CAMPUS_DEVICE_POOL = [
+  // Gateways & Firewall (inner core)
+  { ip: '10.0.1.1', hostname: 'core-gw-01', role: 'Gateway', mac: '00:50:56:C0:00:01', vlan: 10, crit: 10 },
+  { ip: '10.0.1.254', hostname: 'edge-fw-01', role: 'Firewall', mac: '00:0C:29:AA:00:FE', vlan: 10, crit: 10 },
+  { ip: '2001:db8:10::1', hostname: 'core-gw6-01', role: 'Gateway', mac: '00:50:56:C0:00:06', vlan: 10, crit: 10 },
+  // Core Servers & Infrastructure
+  { ip: '10.0.1.2', hostname: 'dns-core-01', role: 'Server', mac: '00:50:56:C0:00:02', vlan: 10, crit: 9 },
+  { ip: '10.0.1.3', hostname: 'ntp-sync-01', role: 'Server', mac: '00:50:56:C0:00:03', vlan: 10, crit: 8 },
+  { ip: '10.0.1.10', hostname: 'web-app-01', role: 'Server', mac: '00:50:56:C0:00:10', vlan: 10, crit: 9 },
+  { ip: '10.0.1.15', hostname: 'api-svc-01', role: 'Server', mac: '00:50:56:C0:00:15', vlan: 10, crit: 9 },
+  { ip: '10.0.1.20', hostname: 'auth-sso-01', role: 'Server', mac: '00:50:56:C0:00:20', vlan: 10, crit: 9 },
+  { ip: '10.0.1.25', hostname: 'proxy-dmz-01', role: 'Firewall', mac: '00:0C:29:DM:00:25', vlan: 30, crit: 8 },
+  { ip: '10.0.2.20', hostname: 'sql-db-01', role: 'Server', mac: '00:50:56:C0:02:20', vlan: 20, crit: 10 },
+  { ip: '10.0.2.21', hostname: 'sql-rep-02', role: 'Server', mac: '00:50:56:C0:02:21', vlan: 20, crit: 9 },
+  { ip: '10.0.2.40', hostname: 'mail-smtp-01', role: 'Server', mac: '00:50:56:C0:02:40', vlan: 20, crit: 8 },
+  { ip: '10.0.2.55', hostname: 'backup-nas-01', role: 'Server', mac: '00:50:56:C0:02:55', vlan: 20, crit: 8 },
+  { ip: '2001:db8:20::10', hostname: 'app-v6-01', role: 'Server', mac: '00:50:56:C0:20:10', vlan: 20, crit: 9 },
+  // Access Switches & Wi-Fi APs
+  { ip: '192.168.20.1', hostname: 'ap-campus-a1', role: 'Gateway', mac: 'AC:DE:48:AP:01:01', vlan: 20, crit: 7 },
+  { ip: '192.168.20.2', hostname: 'ap-campus-b2', role: 'Gateway', mac: 'AC:DE:48:AP:01:02', vlan: 20, crit: 7 },
+  // Workstations & Faculty/Lab PCs
+  { ip: '192.168.10.12', hostname: 'lab-pc-01', role: 'Workstation', mac: '3C:22:FB:1A:02:12', vlan: 10, crit: 5 },
+  { ip: '192.168.10.18', hostname: 'lab-pc-02', role: 'Workstation', mac: '3C:22:FB:1A:02:18', vlan: 10, crit: 5 },
+  { ip: '192.168.10.24', hostname: 'lab-pc-03', role: 'Workstation', mac: 'AC:DE:48:00:11:24', vlan: 10, crit: 5 },
+  { ip: '192.168.10.25', hostname: 'faculty-mac-04', role: 'Workstation', mac: '3C:22:FB:1A:02:25', vlan: 10, crit: 6 },
+  { ip: '192.168.10.32', hostname: 'admin-desk-05', role: 'Workstation', mac: '54:E1:AD:44:10:32', vlan: 10, crit: 7 },
+  { ip: '192.168.10.40', hostname: 'student-pc-06', role: 'Workstation', mac: 'B8:27:EB:99:10:40', vlan: 10, crit: 4 },
+  { ip: '192.168.10.48', hostname: 'soc-console-07', role: 'Workstation', mac: '54:E1:AD:44:10:48', vlan: 10, crit: 8 },
+  { ip: '2001:db8:10::14', hostname: 'ws-v6-08', role: 'Workstation', mac: '54:E1:AD:44:10:14', vlan: 10, crit: 5 },
+  // IoT / CCTV / Printers
+  { ip: '192.168.40.11', hostname: 'cctv-gate-01', role: 'IoT', mac: 'B8:27:EB:40:00:11', vlan: 40, crit: 6 },
+  { ip: '192.168.40.12', hostname: 'cctv-hall-02', role: 'IoT', mac: 'B8:27:EB:40:00:12', vlan: 40, crit: 5 },
+  { ip: '192.168.40.25', hostname: 'printer-flr-2', role: 'IoT', mac: 'AC:DE:48:40:00:25', vlan: 40, crit: 4 },
+  // External Partner / CDN Peer
+  { ip: '198.51.100.14', hostname: 'cdn-peer-ext', role: 'Unknown', mac: '00:1B:44:EX:00:14', vlan: 0, crit: 3 },
+];
 
+export const CAMPUS_HOST_META = new Map(CAMPUS_DEVICE_POOL.map((d) => [d.ip, d]));
+
+const AMBIENT_PAIRS = [
+  { src: '192.168.10.12', dst: '10.0.1.10', sport: 52310, dport: 443, proto: 'HTTPS', size: 780, vlan: 10 },
+  { src: '192.168.10.18', dst: '10.0.1.15', sport: 53420, dport: 443, proto: 'HTTPS', size: 920, vlan: 10 },
+  { src: '192.168.10.24', dst: '10.0.1.2', sport: 61004, dport: 53, proto: 'DNS', size: 94, vlan: 10 },
+  { src: '192.168.10.25', dst: '10.0.1.20', sport: 54110, dport: 443, proto: 'HTTPS', size: 610, vlan: 10 },
+  { src: '192.168.10.32', dst: '10.0.1.10', sport: 50820, dport: 443, proto: 'HTTPS', size: 840, vlan: 10 },
+  { src: '192.168.10.40', dst: '10.0.1.15', sport: 49812, dport: 443, proto: 'HTTPS', size: 640, vlan: 10 },
+  { src: '192.168.10.48', dst: '10.0.2.40', sport: 58320, dport: 443, proto: 'HTTPS', size: 520, vlan: 10 },
+  { src: '10.0.1.10', dst: '10.0.2.20', sport: 443, dport: 5432, proto: 'TCP', size: 512, vlan: 20 },
+  { src: '10.0.2.20', dst: '10.0.2.21', sport: 5432, dport: 5432, proto: 'TCP', size: 890, vlan: 20 },
+  { src: '10.0.2.21', dst: '10.0.2.55', sport: 49200, dport: 443, proto: 'HTTPS', size: 1120, vlan: 20 },
+  { src: '10.0.1.15', dst: '10.0.1.3', sport: 51900, dport: 123, proto: 'UDP', size: 76, vlan: 10 },
+  { src: '10.0.1.1', dst: '10.0.1.254', sport: 51400, dport: 443, proto: 'HTTPS', size: 420, vlan: 10 },
+  { src: '10.0.1.254', dst: '10.0.1.25', sport: 443, dport: 443, proto: 'HTTPS', size: 690, vlan: 30 },
+  { src: '10.0.1.25', dst: '198.51.100.14', sport: 48120, dport: 443, proto: 'HTTPS', size: 1080, vlan: 30 },
+  { src: '192.168.20.1', dst: '10.0.1.1', sport: 55120, dport: 53, proto: 'DNS', size: 88, vlan: 20 },
+  { src: '192.168.20.2', dst: '10.0.1.1', sport: 56240, dport: 123, proto: 'UDP', size: 78, vlan: 20 },
+  { src: '192.168.40.11', dst: '10.0.2.55', sport: 45100, dport: 554, proto: 'HTTPS', size: 540, vlan: 40 },
+  { src: '192.168.40.12', dst: '10.0.2.55', sport: 45104, dport: 554, proto: 'HTTPS', size: 510, vlan: 40 },
+  { src: '192.168.40.25', dst: '10.0.1.2', sport: 44210, dport: 53, proto: 'DNS', size: 82, vlan: 40 },
+  { src: '2001:db8:10::14', dst: '2001:db8:20::10', sport: 55100, dport: 443, proto: 'HTTPS', size: 620, vlan: 20 },
+  { src: '2001:db8:10::14', dst: '2001:db8:10::1', sport: 0, dport: 0, proto: 'ICMPv6', size: 86, vlan: 10 },
+];
+
+export function createSeededBaselineRecords(now = Date.now()) {
   const records = [];
-  for (let i = 0; i < 36; i++) {
-    const p = basePairs[i % basePairs.length];
-    const ts = now - (36 - i) * 1500;
+  const total = 42;
+  for (let i = 0; i < total; i++) {
+    const p = AMBIENT_PAIRS[i % AMBIENT_PAIRS.length];
+    const ts = now - (total - i) * 1200;
     const ver = detectIpVersion(p.src) ?? 4;
     const isForward = i % 3 !== 2;
     const srcIp = isForward ? p.src : p.dst;
     const dstIp = isForward ? p.dst : p.src;
+    const srcMeta = CAMPUS_HOST_META.get(srcIp);
+    const dstMeta = CAMPUS_HOST_META.get(dstIp);
     records.push({
       id: `seed-${i}`,
       timestamp: ts,
@@ -142,13 +197,13 @@ export function createSeededBaselineRecords(now = Date.now()) {
       sourcePort: isForward ? p.sport : p.dport,
       destinationPort: isForward ? p.dport : p.sport,
       protocol: p.proto,
-      packetSize: p.size + (i % 5) * 24,
+      packetSize: Math.min(820, p.size + (i % 4) * 18),
       tcpFlags: p.proto === 'HTTPS' || p.proto === 'TCP'
-        ? { syn: i % 9 === 0, ack: i % 9 !== 0, fin: i % 9 === 8, rst: false }
+        ? { syn: false, ack: true, fin: false, rst: false, psh: i % 3 === 0 }
         : undefined,
       vlanId: p.vlan,
-      sourceMac: isForward ? p.srcMac : p.dstMac,
-      destinationMac: isForward ? p.dstMac : p.srcMac,
+      sourceMac: srcMeta?.mac || '00:50:56:C0:00:99',
+      destinationMac: dstMeta?.mac || '00:50:56:C0:00:01',
       direction: classifyDirection(srcIp, dstIp),
       sourceType: 'SeededBaseline',
       label: 'Normal',
@@ -156,3 +211,43 @@ export function createSeededBaselineRecords(now = Date.now()) {
   }
   return records;
 }
+
+export function generateAmbientPacketBatch(seqStart = 0, now = Date.now(), count = 3) {
+  const batch = [];
+  for (let i = 0; i < count; i++) {
+    const idx = seqStart + i;
+    const pick = Math.floor((idx * 7 + Math.random() * AMBIENT_PAIRS.length)) % AMBIENT_PAIRS.length;
+    const p = AMBIENT_PAIRS[pick];
+    const isForward = Math.random() > 0.35;
+    const srcIp = isForward ? p.src : p.dst;
+    const dstIp = isForward ? p.dst : p.src;
+    const srcMeta = CAMPUS_HOST_META.get(srcIp);
+    const dstMeta = CAMPUS_HOST_META.get(dstIp);
+    const ver = detectIpVersion(srcIp) ?? 4;
+    const jitter = Math.round((Math.random() - 0.5) * 110);
+    const size = Math.max(68, Math.min(780, p.size + jitter));
+    const ephemeralOffset = Math.floor(Math.random() * 80);
+    batch.push({
+      id: `live-${now}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      timestamp: now + i * 18,
+      sourceIp: normalizeIp(srcIp),
+      destinationIp: normalizeIp(dstIp),
+      ipVersion: ver,
+      sourcePort: isForward ? Math.max(0, p.sport === 0 ? 0 : p.sport + ephemeralOffset) : p.dport,
+      destinationPort: isForward ? p.dport : Math.max(0, p.sport === 0 ? 0 : p.sport + ephemeralOffset),
+      protocol: p.proto,
+      packetSize: size,
+      tcpFlags: p.proto === 'HTTPS' || p.proto === 'TCP'
+        ? { syn: false, ack: true, fin: false, rst: false, psh: idx % 4 === 0 }
+        : undefined,
+      vlanId: p.vlan,
+      sourceMac: srcMeta?.mac || '00:50:56:C0:00:99',
+      destinationMac: dstMeta?.mac || '00:50:56:C0:00:01',
+      direction: classifyDirection(srcIp, dstIp),
+      sourceType: 'AmbientLive',
+      label: 'Normal',
+    });
+  }
+  return batch;
+}
+

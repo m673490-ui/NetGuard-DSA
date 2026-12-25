@@ -147,6 +147,35 @@ function renderShortcutsModal() {
     </div>`;
 }
 
+function renderSpikeBanner() {
+  const sp = store.spikeAlert;
+  if (!sp) return '';
+  const canBlock = store.currentUser?.role === 'Admin' || store.currentUser?.role === 'Analyst';
+  return `
+    <div class="spike-banner-wrap" role="alert" aria-live="assertive">
+      <div class="spike-banner">
+        <div class="spike-banner-main">
+          <span class="spike-banner-icon">${icon('alert', 'ng-icon')}</span>
+          <div class="spike-banner-text">
+            <div class="spike-banner-title">Sudden Traffic Spike Detected: ${esc(sp.kind)}</div>
+            <div class="spike-banner-meta font-mono">
+              ${esc(sp.sourceIp)} &rarr; ${esc(sp.targetIp)} · ${sp.observedPps} pkt/s (baseline ${sp.baselinePps}) · Z-Score ${sp.zScore}
+            </div>
+          </div>
+        </div>
+        <div class="spike-banner-actions">
+          <button type="button" class="btn btn-sm spike-btn-inspect" data-action="spike-view-alerts">Inspect Alert</button>
+          ${
+            canBlock
+              ? `<button type="button" class="btn btn-sm spike-btn-block" data-action="spike-block-ip" data-ip="${esc(sp.sourceIp)}" data-kind="${esc(sp.kind)}">Block IP</button>`
+              : ''
+          }
+          <button type="button" class="btn btn-sm spike-btn-calm" data-action="spike-calm">Calm &amp; Dismiss</button>
+        </div>
+      </div>
+    </div>`;
+}
+
 export function renderShell(innerHtml) {
   const activePage = store.activePage;
   const collapsed = store.sidebarCollapsed;
@@ -351,6 +380,7 @@ export function renderShell(innerHtml) {
           </div>
         </header>
 
+        ${renderSpikeBanner()}
         <main class="page-main" id="ng-page-main">
           ${innerHtml}
         </main>
@@ -497,6 +527,36 @@ export function bindShell(root) {
   root.querySelector('[data-action="dismiss-toast"]')?.addEventListener('click', () => {
     store.liveToast = null;
     store.notify();
+  });
+
+  root.querySelector('[data-action="spike-view-alerts"]')?.addEventListener('click', () => {
+    store.ui.alertsTab = 'alerts';
+    store.setActivePage('alerts-center');
+  });
+
+  root.querySelector('[data-action="spike-calm"]')?.addEventListener('click', () => {
+    store.calmTrafficSpike();
+  });
+
+  root.querySelector('[data-action="spike-block-ip"]')?.addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    const ip = btn.getAttribute('data-ip');
+    const kind = btn.getAttribute('data-kind') || 'Traffic Spike';
+    if (!ip) return;
+    btn.disabled = true;
+    const res = await store.blockIp({
+      ipOrCidr: ip,
+      direction: 'Inbound',
+      severity: 'Critical',
+      reason: `Auto-block from live spike banner (${kind})`,
+    });
+    if (res.ok) {
+      store._showLiveToast(`Blocked ${ip} in Firewall & Blocking`);
+      store.calmTrafficSpike();
+    } else {
+      btn.disabled = false;
+      store._showLiveToast(res.error || 'Could not block IP');
+    }
   });
 
   root.querySelectorAll('[data-action="cmd-run"]').forEach((btn) => {

@@ -28,7 +28,10 @@ function computeDashboardStats() {
 
   const bucketCount = 10;
   const step = Math.max(1, Math.ceil(records.length / bucketCount));
-  const rateSeries = [];
+  const rateSeries = (store.liveRateHistory || []).map((pt) => ({
+    label: pt.label,
+    value: pt.value,
+  }));
   const bwSeries = [];
   for (let i = 0; i < bucketCount; i++) {
     const slice = records.slice(i * step, (i + 1) * step);
@@ -38,7 +41,6 @@ function computeDashboardStats() {
     const outBytes = slice
       .filter((r) => r.direction === 'Outbound')
       .reduce((s, r) => s + r.packetSize, 0);
-    rateSeries.push({ label: `T-${bucketCount - i}`, value: slice.length });
     bwSeries.push({ label: `T-${bucketCount - i}`, value: inBytes, secondary: outBytes });
   }
 
@@ -103,8 +105,8 @@ function renderWidgetBody(id, stats) {
     case 'packet-rate':
       return renderAreaTrendChart({
         data: stats.rateSeries,
-        primaryLabel: 'Packets / bucket',
-        unit: 'pkt',
+        primaryLabel: 'Live pkt/s',
+        unit: 'pkt/s',
         chartId: 'dash-rate',
       });
     case 'bandwidth':
@@ -247,14 +249,67 @@ function renderWidgetBody(id, stats) {
 
 export function renderDashboardPage() {
   const stats = computeDashboardStats();
-  const { dashboardPreset, refreshIntervalSec, widgets, records, alerts, devices, networkHealth } = store;
+  const {
+    dashboardPreset,
+    refreshIntervalSec,
+    widgets,
+    records,
+    alerts,
+    devices,
+    networkHealth,
+    liveFeedEnabled,
+    spikeAlert,
+    spikeAudioEnabled,
+    selectedSpikeScenario,
+    currentPps,
+    totalBytesIngested,
+    currentNetStats,
+  } = store;
   const paused = store.ui.dashPaused;
   const customizeOpen = store.ui.dashCustomizeOpen;
   const visibleWidgets = [...widgets].filter((w) => w.visible).sort((a, b) => a.order - b.order);
   const allSorted = [...widgets].sort((a, b) => a.order - b.order);
+  const isLive = liveFeedEnabled && !paused;
+  const liveLabel = spikeAlert ? `SPIKE ACTIVE (${currentPps} pkt/s)` : isLive ? `LIVE STREAM (${currentPps} pkt/s)` : 'PAUSED';
+  const dotCls = spikeAlert ? 'spike' : isLive ? '' : 'paused';
+  const cumulativeMb = (Math.max(stats.totalBytes, totalBytesIngested || 0) / 1024).toFixed(1);
 
   return `
     <div class="stack">
+      <div class="live-control-bar ${spikeAlert ? 'is-spiking' : ''}">
+        <div class="inline-row" style="gap:14px">
+          <span class="live-pulse-status">
+            <span class="live-pulse-dot ${dotCls}"></span>
+            <span>${esc(liveLabel)}</span>
+          </span>
+          <div class="live-metric-strip">
+            <span class="live-metric-item">Current Net RTT: <strong>${currentNetStats.rttMs !== null ? `${currentNetStats.rttMs} ms` : '--'}</strong></span>
+            <span class="live-metric-item">Requests: <strong>${currentNetStats.resources.length}</strong></span>
+            <span class="live-metric-item">Fleet: <strong>${devices.length} devices</strong></span>
+          </div>
+        </div>
+        <div class="toolbar-group">
+          <select id="ng-dash-spike-kind" class="select" style="width:auto" aria-label="Traffic spike type">
+            ${['SYN Flood', 'DDoS Spike', 'Port Scan', 'Abnormal Rate']
+              .map((s) => `<option value="${esc(s)}" ${selectedSpikeScenario === s ? 'selected' : ''}>${esc(s)}</option>`)
+              .join('')}
+          </select>
+          ${
+            spikeAlert
+              ? `<button type="button" class="btn btn-amber" data-action="dash-calm-spike">${icon('check', 'ng-icon ng-icon-sm')}<span>Calm Spike</span></button>`
+              : `<button type="button" class="btn btn-spike-trigger" data-action="dash-trigger-spike">${icon('zap', 'ng-icon ng-icon-sm')}<span>Trigger Traffic Spike</span></button>`
+          }
+          <button type="button" class="btn" data-action="dash-audio" title="Toggle optional spike alert chime">
+            ${icon('bell', 'ng-icon ng-icon-sm')}
+            <span>${spikeAudioEnabled ? 'Sound: On' : 'Sound: Off'}</span>
+          </button>
+          <button type="button" class="btn" data-action="dash-open-net">
+            ${icon('radio', 'ng-icon ng-icon-sm')}
+            <span>Current Net</span>
+          </button>
+        </div>
+      </div>
+
       <div class="toolbar">
         <div class="seg-tabs">
           ${PRESETS.map(
@@ -321,7 +376,7 @@ export function renderDashboardPage() {
         <div class="card">
           <div class="kpi-label">Total Packets</div>
           <div class="kpi-value">${records.length.toLocaleString()}</div>
-          <div class="kpi-sub">${(stats.totalBytes / 1024).toFixed(1)} KB total volume</div>
+          <div class="kpi-sub">${cumulativeMb} KB cumulative · ${currentPps} pkt/s</div>
         </div>
         <div class="card">
           <div class="kpi-label">Active Flows</div>
@@ -376,10 +431,34 @@ export function bindDashboardPage(root) {
   const refreshSelect = root.querySelector('#ng-dash-refresh');
   if (refreshSelect) {
     refreshSelect.addEventListener('change', () => {
-      store.refreshIntervalSec = Number(refreshSelect.value) || 2;
-      store.notify();
+      store.setRefreshInterval(Number(refreshSelect.value) || 2);
     });
   }
+
+  const spikeSelect = root.querySelector('#ng-dash-spike-kind');
+  if (spikeSelect) {
+    spikeSelect.addEventListener('change', () => {
+      store.selectedSpikeScenario = spikeSelect.value;
+    });
+  }
+
+  root.querySelector('[data-action="dash-trigger-spike"]')?.addEventListener('click', () => {
+    store.triggerTrafficSpike(store.selectedSpikeScenario || 'SYN Flood');
+  });
+
+  root.querySelector('[data-action="dash-calm-spike"]')?.addEventListener('click', () => {
+    store.calmTrafficSpike();
+  });
+
+  root.querySelector('[data-action="dash-audio"]')?.addEventListener('click', () => {
+    store.toggleSpikeAudio();
+  });
+
+  root.querySelector('[data-action="dash-open-net"]')?.addEventListener('click', () => {
+    store.ui.liveTab = 'network';
+    store.setActivePage('live-monitoring');
+    void store.probeCurrentNetworkNow();
+  });
 
   const pauseBtn = root.querySelector('[data-action="dash-pause"]');
   if (pauseBtn) {

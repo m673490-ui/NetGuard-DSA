@@ -1989,3 +1989,211 @@ html.dark .mobile-bottom-nav {
   font-weight: 600;
 }
 
+/* Live Demo Controls & Sudden Traffic Spike Banner */
+.spike-banner-wrap {
+  padding: 12px 14px 0;
+}
+@media (min-width: 640px) {
+  .spike-banner-wrap {
+    padding: 16px 24px 0;
+  }
+}
+
+.spike-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--radius-xl);
+  border: 1px solid rgba(244, 63, 94, 0.72);
+  background: linear-gradient(90deg, rgba(225, 29, 72, 0.16), rgba(245, 158, 11, 0.12));
+  box-shadow: 0 0 0 1px rgba(244, 63, 94, 0.25), var(--shadow-md);
+  animation: spikePulse 1.6s ease-in-out infinite;
+}
+
+@keyframes spikePulse {
+  0%, 100% { border-color: rgba(244, 63, 94, 0.72); }
+  50% { border-color: rgba(245, 158, 11, 0.9); }
+}
+
+.spike-banner-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.spike-banner-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-lg);
+  background: rgba(225, 29, 72, 0.2);
+  color: var(--rose);
+  flex-shrink: 0;
+}
+
+.spike-banner-text { min-width: 0; }
+.spike-banner-title {
+  font-family: var(--font-display);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--rose-text);
+}
+html.dark .spike-banner-title { color: #fecdd3; }
+.spike-banner-meta {
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.spike-banner-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.spike-btn-inspect {
+  background: var(--bg-surface);
+  border-color: rgba(244, 63, 94, 0.7);
+  color: var(--rose-text);
+  font-weight: 600;
+}
+html.dark .spike-btn-inspect {
+  color: #fecdd3;
+}
+.spike-btn-block {
+  background: #e11d48;
+  border-color: #e11d48;
+  color: #ffffff;
+  font-weight: 600;
+}
+.spike-btn-block:hover:not(:disabled) {
+  background: #be123c;
+  border-color: #be123c;
+}
+.spike-btn-calm {
+  background: var(--bg-surface);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.live-control-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: var(--radius-xl);
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+}
+
+.live-control-bar.is-spiking {
+  border-color: rgba(244, 63, 94, 0.65);
+  background: rgba(244, 63, 94, 0.06);
+}
+
+.live-pulse-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  white-space: nowrap;
+}
+
+.live-pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: var(--emerald);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+  flex-shrink: 0;
+}
+.live-pulse-dot.paused {
+  background: var(--text-faint);
+  box-shadow: none;
+}
+.live-pulse-dot.spike {
+  background: #e11d48;
+  box-shadow: 0 0 0 4px rgba(225, 29, 72, 0.3);
+}
+
+.btn-spike-trigger {
+  background: #e11d48;
+  border-color: #e11d48;
+  color: #ffffff;
+  font-weight: 600;
+}
+.btn-spike-trigger:hover:not(:disabled) {
+  background: #be123c;
+  border-color: #be123c;
+}
+
+.net-spark-svg {
+  width: 100%;
+  height: 92px;
+  display: block;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--bg-code);
+}
+
+.topo-edge.spike {
+  stroke: #f43f5e;
+  stroke-width: 2.8;
+  stroke-dasharray: 5 3;
+}
+.topo-node.firewall { fill: #f97316; }
+.topo-node.iot { fill: #10b981; }
+.topo-node.server { fill: #0284c7; }
+
+.live-metric-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-subtle);
+}
+
+.live-metric-item strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.topo-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  font-size: 11px;
+  color: var(--text-subtle);
+  margin-top: 8px;
+}
+.topo-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.topo-legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 9999px;
+  display: inline-block;
+}
+
+

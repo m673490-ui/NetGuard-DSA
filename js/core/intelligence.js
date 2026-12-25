@@ -1,5 +1,6 @@
 import { AdjacencyListGraph, CustomHashTable } from './dsa.js';
 import { deriveSubnet, detectIpVersion, isPrivateOrInternalIp } from './ip.js';
+import { CAMPUS_HOST_META } from './simulator.js';
 
 export const DEFAULT_IMPORTANCE_WEIGHTS = {
   trafficVolume: 0.2,
@@ -113,7 +114,11 @@ export const BUILTIN_PLAYBOOKS = [
 ];
 
 function inferDeviceRole(ip, portsUsed) {
+  const known = CAMPUS_HOST_META.get(ip);
+  if (known) return known.role;
   if (ip.endsWith('.1') || ip.endsWith('::1')) return 'Gateway';
+  if (ip.endsWith('.254')) return 'Firewall';
+  if (ip.startsWith('192.168.40.')) return 'IoT';
   if (portsUsed.has(443) || portsUsed.has(53) || portsUsed.has(5432) || portsUsed.has(80)) {
     return isPrivateOrInternalIp(ip) ? 'Server' : 'Unknown';
   }
@@ -158,22 +163,23 @@ export function buildNetworkIntelligence(
     }
     const ver = detectIpVersion(ip) ?? 4;
     const isInternal = isPrivateOrInternalIp(ip);
+    const known = CAMPUS_HOST_META.get(ip);
     const created = {
       id: `dev-${ip.replace(/[:.]/g, '-')}`,
       ipAddress: ip,
       ipVersion: ver,
-      macAddress: mac || 'Unobserved',
-      hostname: isInternal ? `host-${ip.split(/[.:]/).pop()}` : `ext-${ip}`,
-      manufacturer: inferVendorFromMac(mac),
-      vlanId: vlan ?? (isInternal ? 10 : 0),
+      macAddress: mac || known?.mac || 'Unobserved',
+      hostname: known?.hostname || (isInternal ? `host-${ip.split(/[.:]/).pop()}` : `ext-${ip}`),
+      manufacturer: inferVendorFromMac(mac || known?.mac),
+      vlanId: vlan ?? known?.vlan ?? (isInternal ? 10 : 0),
       subnet: deriveSubnet(ip),
-      category: 'Unknown',
+      category: known?.role || 'Unknown',
       status: 'Online',
       provenance: {
         ip: 'Observed',
-        mac: mac ? 'Observed' : 'Inferred',
-        hostname: 'Inferred',
-        category: 'Inferred',
+        mac: mac || known?.mac ? 'Observed' : 'Inferred',
+        hostname: known ? 'Observed' : 'Inferred',
+        category: known ? 'Observed' : 'Inferred',
       },
       packetsSent: 0,
       packetsReceived: 0,
@@ -181,7 +187,7 @@ export function buildNetworkIntelligence(
       firstSeen: ts,
       lastSeen: ts,
       partners: [],
-      adminCriticality: ip.endsWith('.1') || ip.endsWith('::1') ? 9 : isInternal ? 6 : 3,
+      adminCriticality: known?.crit ?? (ip.endsWith('.1') || ip.endsWith('::1') ? 9 : isInternal ? 6 : 3),
       importance: {
         totalScore: 0,
         components: {

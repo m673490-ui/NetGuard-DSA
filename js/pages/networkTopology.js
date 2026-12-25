@@ -10,18 +10,44 @@ export function renderNetworkTopologyPage() {
   const targetIp = nodes.includes(store.ui.topoTarget) ? store.ui.topoTarget : nodes[Math.min(2, nodes.length - 1)] ?? '';
   const traversal = store.ui.topoTraversal === 'DFS' ? 'DFS' : 'BFS';
 
-  const w = 780;
-  const h = 440;
+  const w = 840;
+  const h = 500;
   const cx = w / 2;
   const cy = h / 2;
-  const rx = w * 0.36;
-  const ry = h * 0.37;
+
+  const devByIp = new Map(devices.map((d) => [d.ipAddress, d]));
+  const innerNodes = [];
+  const outerNodes = [];
+  nodes.forEach((id) => {
+    const dev = devByIp.get(id);
+    if (dev && (dev.category === 'Gateway' || dev.category === 'Firewall' || dev.category === 'Server')) {
+      innerNodes.push(id);
+    } else {
+      outerNodes.push(id);
+    }
+  });
+
   const nodePositions = new Map();
-  nodes.forEach((id, idx) => {
-    const angle = (idx / Math.max(1, nodes.length)) * Math.PI * 2 - Math.PI / 2;
+  const innerRx = w * 0.21;
+  const innerRy = h * 0.22;
+  const outerRx = w * 0.41;
+  const outerRy = h * 0.40;
+
+  innerNodes.forEach((id, idx) => {
+    const angle = (idx / Math.max(1, innerNodes.length)) * Math.PI * 2 - Math.PI / 2;
     nodePositions.set(id, {
-      x: cx + Math.cos(angle) * rx,
-      y: cy + Math.sin(angle) * ry,
+      x: cx + Math.cos(angle) * innerRx,
+      y: cy + Math.sin(angle) * innerRy,
+      ring: 'inner',
+    });
+  });
+
+  outerNodes.forEach((id, idx) => {
+    const angle = (idx / Math.max(1, outerNodes.length)) * Math.PI * 2 - Math.PI / 2 + 0.15;
+    nodePositions.set(id, {
+      x: cx + Math.cos(angle) * outerRx,
+      y: cy + Math.sin(angle) * outerRy,
+      ring: 'outer',
     });
   });
 
@@ -36,6 +62,7 @@ export function renderNetworkTopologyPage() {
     }
   }
 
+  const sp = store.spikeAlert;
   const traversalOrder = sourceIp
     ? traversal === 'BFS'
       ? topologyGraph.bfs(sourceIp)
@@ -61,8 +88,10 @@ export function renderNetworkTopologyPage() {
       const a = nodePositions.get(e.from);
       const b = nodePositions.get(e.to);
       if (!a || !b) return '';
+      const isSpikeEdge = Boolean(sp && ((e.from === sp.sourceIp && e.to === sp.targetIp) || (e.to === sp.sourceIp && e.from === sp.targetIp) || e.from === sp.sourceIp || e.to === sp.sourceIp));
       const isPath = pathEdgeSet.has(`${e.from}|${e.to}`);
-      return `<line x1="${a.x}" y1="${a.y}" x2="${b.x}" y2="${b.y}" class="topo-edge ${isPath ? 'active' : ''}" />`;
+      const cls = isSpikeEdge ? 'spike' : isPath ? 'active' : '';
+      return `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}" class="topo-edge ${cls}" />`;
     })
     .join('');
 
@@ -70,23 +99,33 @@ export function renderNetworkTopologyPage() {
     .map((id) => {
       const p = nodePositions.get(id);
       if (!p) return '';
-      const dev = devices.find((d) => d.ipAddress === id);
+      const dev = devByIp.get(id);
       const isSel = selectedNode === id;
+      const isSpikeNode = Boolean(sp && (id === sp.sourceIp || id === sp.targetIp));
       const cls =
         dev?.status === 'Offline'
           ? 'offline'
-          : dev?.status === 'Suspicious'
+          : isSpikeNode || dev?.status === 'Suspicious'
             ? 'suspicious'
             : dev?.category === 'Gateway'
               ? 'gateway'
-              : 'default';
-      const label = id.length > 14 ? `${id.slice(0, 12)}..` : id;
+              : dev?.category === 'Firewall'
+                ? 'firewall'
+                : dev?.category === 'IoT'
+                  ? 'iot'
+                  : dev?.category === 'Server'
+                    ? 'server'
+                    : 'default';
+      const shortName = dev?.hostname && dev.hostname.length <= 13 ? dev.hostname : id.length > 13 ? `..${id.slice(-9)}` : id;
+      const r = isSel ? 13 : isSpikeNode ? 12 : p.ring === 'inner' ? 10.5 : 8.5;
       const isTopHalf = p.y < cy;
-      const labelY = isTopHalf ? p.y - 20 : p.y + 26;
+      const labelY = isTopHalf ? p.y - (r + 5) : p.y + (r + 12);
       return `
         <g class="topo-node-group" data-action="topo-select-node" data-node="${esc(id)}">
-          <circle cx="${p.x}" cy="${p.y}" r="${isSel ? 17 : 13}" class="topo-node ${cls}" />
-          <text x="${p.x}" y="${labelY}" text-anchor="middle" class="topo-label">${esc(label)}</text>
+          <circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="${r}" class="topo-node ${cls}">
+            <title>${esc(dev?.hostname || id)} (${esc(id)}) · ${esc(dev?.category || 'Unknown')} · ${(dev?.packetsSent || 0) + (dev?.packetsReceived || 0)} pkts</title>
+          </circle>
+          <text x="${p.x.toFixed(1)}" y="${labelY.toFixed(1)}" text-anchor="middle" class="topo-label">${esc(shortName)}</text>
         </g>`;
     })
     .join('');
@@ -96,13 +135,23 @@ export function renderNetworkTopologyPage() {
       <div class="grid-12">
         <div class="card col-lg-8">
           <div class="card-head" style="flex-wrap:wrap">
-            <h3 class="card-title">Interactive Host Communication Topology (${nodes.length} nodes)</h3>
-            <span class="font-mono text-11 text-subtle">Click a node to inspect · Dijkstra path highlighted</span>
+            <h3 class="card-title">Interactive Host Communication Topology (${nodes.length} nodes · ${edges.length} links)</h3>
+            <span class="font-mono text-11 text-subtle">Inner: Core/Servers · Outer: Endpoints/IoT/Ext</span>
           </div>
           <svg viewBox="0 0 ${w} ${h}" class="topo-svg" role="img" aria-label="Network topology graph">
+            <ellipse cx="${cx}" cy="${cy}" rx="${innerRx}" ry="${innerRy}" fill="none" stroke="var(--border)" stroke-dasharray="4 4" opacity="0.55" />
+            <ellipse cx="${cx}" cy="${cy}" rx="${outerRx}" ry="${outerRy}" fill="none" stroke="var(--border)" stroke-dasharray="4 4" opacity="0.35" />
             ${edgesSvg}
             ${nodesSvg}
           </svg>
+          <div class="topo-legend">
+            <span class="topo-legend-item"><span class="topo-legend-swatch" style="background:#06b6d4"></span>Gateway / AP</span>
+            <span class="topo-legend-item"><span class="topo-legend-swatch" style="background:#f97316"></span>Firewall</span>
+            <span class="topo-legend-item"><span class="topo-legend-swatch" style="background:#0284c7"></span>Server</span>
+            <span class="topo-legend-item"><span class="topo-legend-swatch" style="background:#10b981"></span>IoT / CCTV</span>
+            <span class="topo-legend-item"><span class="topo-legend-swatch" style="background:var(--sky-node)"></span>Workstation</span>
+            <span class="topo-legend-item"><span class="topo-legend-swatch" style="background:#f59e0b"></span>Suspicious / Spike</span>
+          </div>
         </div>
 
         <div class="col-lg-4 stack-sm">
