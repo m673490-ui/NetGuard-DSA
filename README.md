@@ -43,7 +43,7 @@ All passwords are validated for strength and hashed server-side using salted `sc
 
 ## Project Structure
 
-- `index.html`, `css/styles.css`, `js/` — Pure HTML, CSS3, and vanilla JavaScript ES modules frontend.
+- `index.html`, `css/styles.css`, `js/` — Pure HTML, CSS3, and JavaScript ES modules frontend.
 - `public/assets/netguard-logo.jpg` — Scientific NetGuard emblem logo used across login portals, navigation shell, topbar, Presentation Mode, Settings, and favicon.
 - `server.js`, `src/db/`, `src/middleware/`, `src/lib/` — Express API server with Cloud SQL (PostgreSQL), Drizzle ORM, SSE real-time updates (`/api/events`), and salted `scrypt` authentication.
 - `NetGuard/` — Parallel C# / .NET 8 Clean Architecture solution (ASP.NET Core Web host, WPF client, SQL Server T-SQL schema &amp; repositories, xUnit tests).
