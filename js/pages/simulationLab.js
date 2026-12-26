@@ -36,13 +36,17 @@ export function renderSimulationLabPage() {
 
   return `
     <div class="stack">
-      <div class="card inline-row" style="align-items:flex-start">
-        ${icon('shieldAlert', 'ng-icon text-amber')}
-        <p class="text-xs text-muted">
-          <strong>Isolated Traffic Simulator:</strong> Emits safe synthetic records directly into the CircularQueue -&gt; FlowEngine -&gt; Detection Pipeline.
-          ${isSandbox ? 'Sign in with a Google or SQL account to automatically archive runs in the database.' : 'Completed runs and triggered alerts are automatically saved to the SQL database.'}
-        </p>
-      </div>
+      ${
+        !canRun
+          ? `<div class="role-notice-bar" role="note">
+              ${icon('lock', 'ng-icon ng-icon-sm')}
+              <span><strong>Viewer Read-Only Mode:</strong> You can inspect saved simulation history and replay past runs, but only <strong>Admin</strong> or <strong>Analyst</strong> accounts can launch new synthetic traffic simulations.</span>
+            </div>`
+          : `<div class="role-notice-bar admin-bar" role="note">
+              ${icon('shieldAlert', 'ng-icon ng-icon-sm')}
+              <span><strong>Isolated Traffic Simulator (${esc(store.currentUser?.role || 'Admin')}):</strong> Emits safe synthetic records directly into the CircularQueue -&gt; FlowEngine -&gt; Detection Pipeline. Completed runs and triggered alerts are automatically saved to Cloud SQL.</span>
+            </div>`
+      }
 
       <div class="card card-lg stack">
         <div>
@@ -55,6 +59,7 @@ export function renderSimulationLabPage() {
                 class="scenario-btn ${simConfig.scenario === s ? 'active' : ''}"
                 data-action="sim-preset"
                 data-scenario="${esc(s)}"
+                ${canRun ? '' : 'disabled'}
               >${esc(s)}</button>`
             ).join('')}
           </div>
@@ -63,19 +68,19 @@ export function renderSimulationLabPage() {
         <div class="grid-4" style="gap:12px">
           <div class="field">
             <label class="field-label" for="ng-sim-src">Source IP</label>
-            <input id="ng-sim-src" class="input font-mono" type="text" value="${esc(simConfig.sourceIp)}" />
+            <input id="ng-sim-src" class="input font-mono" type="text" value="${esc(simConfig.sourceIp)}" ${canRun ? '' : 'disabled'} />
           </div>
           <div class="field">
             <label class="field-label" for="ng-sim-tgt">Target IP</label>
-            <input id="ng-sim-tgt" class="input font-mono" type="text" value="${esc(simConfig.targetIp)}" />
+            <input id="ng-sim-tgt" class="input font-mono" type="text" value="${esc(simConfig.targetIp)}" ${canRun ? '' : 'disabled'} />
           </div>
           <div class="field">
             <label class="field-label" for="ng-sim-cnt">Packet Count</label>
-            <input id="ng-sim-cnt" class="input font-mono" type="number" min="10" max="300" value="${simConfig.packetCount}" />
+            <input id="ng-sim-cnt" class="input font-mono" type="number" min="10" max="300" value="${simConfig.packetCount}" ${canRun ? '' : 'disabled'} />
           </div>
           <div class="field">
             <label class="field-label" for="ng-sim-speed">Speed Profile</label>
-            <select id="ng-sim-speed" class="select">
+            <select id="ng-sim-speed" class="select" ${canRun ? '' : 'disabled'}>
               <option value="Slow" ${simConfig.speedProfile === 'Slow' ? 'selected' : ''}>Slow</option>
               <option value="Normal" ${simConfig.speedProfile === 'Normal' ? 'selected' : ''}>Normal</option>
               <option value="Fast" ${simConfig.speedProfile === 'Fast' ? 'selected' : ''}>Fast</option>
@@ -86,12 +91,12 @@ export function renderSimulationLabPage() {
         <div class="toolbar-group">
           ${
             simState === 'idle'
-              ? `<button type="button" class="btn btn-primary" data-action="sim-start" ${canRun ? '' : 'disabled'}>${icon('play', 'ng-icon ng-icon-sm')}<span>Start Simulation</span></button>`
+              ? `<button type="button" class="btn btn-primary" data-action="sim-start" ${canRun ? '' : 'disabled'}>${icon(canRun ? 'play' : 'lock', 'ng-icon ng-icon-sm')}<span>${canRun ? 'Start Simulation' : 'Simulation Locked (Viewer)'}</span></button>`
               : simState === 'running'
-                ? `<button type="button" class="btn btn-amber" data-action="sim-pause">${icon('pause', 'ng-icon ng-icon-sm')}<span>Pause</span></button>`
-                : `<button type="button" class="btn btn-primary" data-action="sim-resume">${icon('play', 'ng-icon ng-icon-sm')}<span>Resume</span></button>`
+                ? `<button type="button" class="btn btn-amber" data-action="sim-pause" ${canRun ? '' : 'disabled'}>${icon('pause', 'ng-icon ng-icon-sm')}<span>Pause</span></button>`
+                : `<button type="button" class="btn btn-primary" data-action="sim-resume" ${canRun ? '' : 'disabled'}>${icon('play', 'ng-icon ng-icon-sm')}<span>Resume</span></button>`
           }
-          <button type="button" class="btn" data-action="sim-stop" ${simState === 'idle' ? 'disabled' : ''}>
+          <button type="button" class="btn" data-action="sim-stop" ${simState === 'idle' || !canRun ? 'disabled' : ''}>
             ${icon('square', 'ng-icon ng-icon-sm')}
             <span>Stop</span>
           </button>

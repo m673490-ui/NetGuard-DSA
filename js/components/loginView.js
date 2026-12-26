@@ -248,14 +248,6 @@ export function renderLoginView() {
             </div>
           </div>
         </div>
-
-        <div class="login-hero-foot">
-          <span>Pure HTML · CSS · JS</span>
-          <span aria-hidden="true">·</span>
-          <span>SQL Account Storage</span>
-          <span aria-hidden="true">·</span>
-          <span>Adaptive Responsive Console</span>
-        </div>
       </section>
 
       <main class="login-panel">
@@ -304,7 +296,12 @@ export function renderLoginView() {
                 </span>
                 <span class="portal-card-body">
                   <span class="portal-card-title">Admin &amp; Analyst Portal</span>
-                  <span class="portal-card-desc">Full SOC console, Firewall rules, Auto-Mitigation, and User Approvals.</span>
+                  <span class="portal-card-desc">Full SOC operations &amp; administrative control.</span>
+                  <span class="portal-cap-list">
+                    <span class="portal-cap allow">${icon('check', 'ng-icon ng-icon-xs')}Firewall, IP blocking &amp; rules</span>
+                    <span class="portal-cap allow">${icon('check', 'ng-icon ng-icon-xs')}Approve users &amp; run backups</span>
+                    <span class="portal-cap allow">${icon('check', 'ng-icon ng-icon-xs')}Run traffic simulations &amp; spikes</span>
+                  </span>
                   <span class="portal-card-meta">Sign in only · Admin &amp; Analyst accounts</span>
                 </span>
                 <span class="portal-card-arrow" aria-hidden="true">${icon('chevronRight', 'ng-icon ng-icon-sm')}</span>
@@ -316,7 +313,12 @@ export function renderLoginView() {
                 </span>
                 <span class="portal-card-body">
                   <span class="portal-card-title">Viewer Portal</span>
-                  <span class="portal-card-desc">Live network monitoring, Speed Test, Topology, and read-only reports.</span>
+                  <span class="portal-card-desc">Read-only monitoring &amp; network visibility.</span>
+                  <span class="portal-cap-list">
+                    <span class="portal-cap allow-viewer">${icon('check', 'ng-icon ng-icon-xs')}Live traffic, speed test &amp; reports</span>
+                    <span class="portal-cap allow-viewer">${icon('check', 'ng-icon ng-icon-xs')}Inspect alerts, topology &amp; comment</span>
+                    <span class="portal-cap deny">${icon('lock', 'ng-icon ng-icon-xs')}No firewall, simulation, or user edits</span>
+                  </span>
                   <span class="portal-card-meta">Viewer login &amp; new access requests</span>
                 </span>
                 <span class="portal-card-arrow" aria-hidden="true">${icon('chevronRight', 'ng-icon ng-icon-sm')}</span>

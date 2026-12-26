@@ -756,6 +756,10 @@ class NetGuardStore {
   }
 
   triggerTrafficSpike(kind = 'SYN Flood') {
+    if (this.currentUser && !this.can('run_simulation')) {
+      this._showLiveToast('Admin or Analyst role required to trigger simulated traffic spikes.');
+      return;
+    }
     const validKind = DEFAULT_SIMULATION_CONFIGS[kind] ? kind : 'SYN Flood';
     this.selectedSpikeScenario = validKind;
     const baseCfg = { ...DEFAULT_SIMULATION_CONFIGS[validKind] };
@@ -2741,6 +2745,10 @@ class NetGuardStore {
   }
 
   setRetentionPolicy(p) {
+    if (this.currentUser && !this.can('change_settings')) {
+      this._showLiveToast('Administrator permission required to change retention policy.');
+      return;
+    }
     this.retentionPolicy = { ...p };
     writeJson(STORAGE_KEYS.retention, this.retentionPolicy);
     this.notify();

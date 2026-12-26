@@ -2,58 +2,141 @@ import { esc, icon, netGuardLogoSvg } from '../dom.js';
 import { store } from '../state.js';
 
 export const NAV_ITEMS = [
-  { id: 'dashboard', label: 'Dashboard', icon: 'dashboard' },
-  { id: 'live-monitoring', label: 'Live Monitoring', icon: 'activity' },
-  { id: 'speed-test', label: 'WiFi & Speed Test', icon: 'gauge' },
-  { id: 'traffic-analysis', label: 'Traffic Analysis', icon: 'chart' },
-  { id: 'traffic-playback', label: 'Traffic Playback', icon: 'film' },
-  { id: 'presentation-mode', label: 'Presentation Mode', icon: 'monitor' },
-  { id: 'threat-detection', label: 'Threat Detection', icon: 'cpu' },
-  { id: 'alerts-center', label: 'Alerts Center', icon: 'alert' },
-  { id: 'firewall', label: 'Firewall & Blocking', icon: 'shield' },
-  { id: 'auto-mitigation', label: 'Auto-Mitigation', icon: 'shieldZap' },
-  { id: 'network-topology', label: 'Network Topology', icon: 'network' },
-  { id: 'devices-intelligence', label: 'Devices & Intelligence', icon: 'server' },
-  { id: 'reports-history', label: 'Reports & History', icon: 'file' },
-  { id: 'simulation-lab', label: 'Simulation Lab', icon: 'flask' },
-  { id: 'settings', label: 'Settings', icon: 'settings' },
+  { id: 'dashboard', label: 'Dashboard', icon: 'dashboard', group: 'monitor' },
+  { id: 'live-monitoring', label: 'Live Monitoring', icon: 'activity', group: 'monitor' },
+  { id: 'speed-test', label: 'WiFi & Speed Test', icon: 'gauge', group: 'monitor' },
+  { id: 'traffic-analysis', label: 'Traffic Analysis', icon: 'chart', group: 'monitor' },
+  { id: 'traffic-playback', label: 'Traffic Playback', icon: 'film', group: 'monitor' },
+  { id: 'presentation-mode', label: 'Presentation Mode', icon: 'monitor', group: 'monitor' },
+  { id: 'threat-detection', label: 'Threat Detection', icon: 'cpu', group: 'monitor' },
+  { id: 'alerts-center', label: 'Alerts Center', icon: 'alert', group: 'monitor' },
+  { id: 'network-topology', label: 'Network Topology', icon: 'network', group: 'monitor' },
+  { id: 'devices-intelligence', label: 'Devices & Intelligence', icon: 'server', group: 'monitor' },
+  { id: 'reports-history', label: 'Reports & History', icon: 'file', group: 'monitor' },
+  { id: 'firewall', label: 'Firewall & Blocking', icon: 'shield', group: 'ops', restricted: 'ops' },
+  { id: 'auto-mitigation', label: 'Auto-Mitigation', icon: 'shieldZap', group: 'ops', restricted: 'ops' },
+  { id: 'simulation-lab', label: 'Simulation Lab', icon: 'flask', group: 'ops', restricted: 'ops' },
+  { id: 'settings', label: 'Settings', icon: 'settings', group: 'ops', restricted: 'admin' },
 ];
 
-const MOBILE_BOTTOM_TABS = [
+const MOBILE_BOTTOM_TABS_OPS = [
   { id: 'dashboard', label: 'Home', icon: 'dashboard' },
   { id: 'live-monitoring', label: 'Live', icon: 'activity' },
   { id: 'alerts-center', label: 'Alerts', icon: 'alert' },
   { id: 'simulation-lab', label: 'Sim Lab', icon: 'flask' },
 ];
 
-function renderNavButtons(activePage, activeAlertsCount, pendingUsersCount, isCollapsed) {
-  return NAV_ITEMS.map((item) => {
-    const isActive = activePage === item.id;
-    let badge = '';
-    if (!isCollapsed) {
-      if (item.id === 'alerts-center' && activeAlertsCount > 0) {
-        badge = `<span class="nav-badge">${activeAlertsCount}</span>`;
-      } else if (item.id === 'auto-mitigation' && store.pendingMitigations.length > 0) {
-        badge = `<span class="nav-badge nav-badge-amber" title="${store.pendingMitigations.length} pending mitigation(s)">${store.pendingMitigations.length}</span>`;
-      } else if (item.id === 'settings' && pendingUsersCount > 0) {
-        badge = `<span class="nav-badge nav-badge-amber" title="${pendingUsersCount} pending access request(s)">${pendingUsersCount}</span>`;
-      }
+const MOBILE_BOTTOM_TABS_VIEWER = [
+  { id: 'dashboard', label: 'Home', icon: 'dashboard' },
+  { id: 'live-monitoring', label: 'Live', icon: 'activity' },
+  { id: 'alerts-center', label: 'Alerts', icon: 'alert' },
+  { id: 'speed-test', label: 'Speed', icon: 'gauge' },
+];
+
+function getRoleMeta(role) {
+  if (role === 'Admin') {
+    return {
+      key: 'admin',
+      label: 'Admin',
+      badge: 'ADMIN CONSOLE',
+      subtitle: 'Full System Access',
+      iconName: 'shieldCheck',
+      isOps: true,
+      isAdmin: true,
+    };
+  }
+  if (role === 'Analyst') {
+    return {
+      key: 'analyst',
+      label: 'Analyst',
+      badge: 'ANALYST OPS',
+      subtitle: 'Triage & Firewall Access',
+      iconName: 'shield',
+      isOps: true,
+      isAdmin: false,
+    };
+  }
+  return {
+    key: 'viewer',
+    label: 'Viewer',
+    badge: 'VIEWER · READ-ONLY',
+    subtitle: 'Monitor Only Access',
+    iconName: 'eye',
+    isOps: false,
+    isAdmin: false,
+  };
+}
+
+function renderNavItem(item, activePage, activeAlertsCount, pendingUsersCount, isCollapsed, roleMeta) {
+  const isActive = activePage === item.id;
+  const isReadOnlyItem =
+    (item.restricted === 'ops' && !roleMeta.isOps) ||
+    (item.restricted === 'admin' && !roleMeta.isAdmin);
+  let badge = '';
+  if (!isCollapsed) {
+    if (item.id === 'alerts-center' && activeAlertsCount > 0) {
+      badge = `<span class="nav-badge">${activeAlertsCount}</span>`;
+    } else if (item.id === 'auto-mitigation' && store.pendingMitigations.length > 0) {
+      badge = `<span class="nav-badge nav-badge-amber" title="${store.pendingMitigations.length} pending mitigation(s)">${store.pendingMitigations.length}</span>`;
+    } else if (item.id === 'settings' && roleMeta.isAdmin && pendingUsersCount > 0) {
+      badge = `<span class="nav-badge nav-badge-amber" title="${pendingUsersCount} pending access request(s)">${pendingUsersCount}</span>`;
+    } else if (isReadOnlyItem) {
+      badge = `<span class="nav-lock-tag" title="Read-only for Viewer accounts">${icon('lock', 'ng-icon ng-icon-xs')}</span>`;
     }
-    return `
-      <button
-        type="button"
-        class="nav-item ${isActive ? 'active' : ''}"
-        data-action="navigate"
-        data-page="${item.id}"
-        title="${esc(item.label)}"
-      >
-        <span class="nav-item-main">
-          ${icon(item.icon, 'ng-icon')}
-          ${isCollapsed ? '' : `<span class="nav-item-label">${esc(item.label)}</span>`}
+  }
+  return `
+    <button
+      type="button"
+      class="nav-item ${isActive ? 'active' : ''} ${isReadOnlyItem ? 'is-readonly-nav' : ''}"
+      data-action="navigate"
+      data-page="${item.id}"
+      title="${esc(isReadOnlyItem ? `${item.label} (View Only)` : item.label)}"
+    >
+      <span class="nav-item-main">
+        ${icon(item.icon, 'ng-icon')}
+        ${isCollapsed ? '' : `<span class="nav-item-label">${esc(item.label)}</span>`}
+      </span>
+      ${badge}
+    </button>`;
+}
+
+function renderNavButtons(activePage, activeAlertsCount, pendingUsersCount, isCollapsed, roleMeta) {
+  const monitorItems = NAV_ITEMS.filter((i) => i.group === 'monitor');
+  const opsItems = NAV_ITEMS.filter((i) => i.group === 'ops');
+  const opsHeader = isCollapsed
+    ? `<div class="nav-divider" aria-hidden="true"></div>`
+    : `<div class="nav-section-label">${roleMeta.isOps ? 'Admin &amp; Operations' : 'Restricted (View Only)'}</div>`;
+  const monitorHeader = isCollapsed
+    ? ''
+    : `<div class="nav-section-label">Monitoring &amp; Analysis</div>`;
+
+  return (
+    monitorHeader +
+    monitorItems.map((item) => renderNavItem(item, activePage, activeAlertsCount, pendingUsersCount, isCollapsed, roleMeta)).join('') +
+    opsHeader +
+    opsItems.map((item) => renderNavItem(item, activePage, activeAlertsCount, pendingUsersCount, isCollapsed, roleMeta)).join('')
+  );
+}
+
+function renderRoleUserCard(user, roleMeta) {
+  const initial = String(user.displayName || user.username || '?').trim().charAt(0).toUpperCase() || '?';
+  return `
+    <div class="sidebar-user role-card-${roleMeta.key}">
+      <div class="sidebar-user-top">
+        <span class="role-avatar role-avatar-${roleMeta.key}" aria-hidden="true">${esc(initial)}</span>
+        <div class="sidebar-user-info">
+          <div class="sidebar-user-name">${esc(user.username)}</div>
+          <div class="sidebar-user-meta">${esc(user.email)}</div>
+        </div>
+      </div>
+      <div class="sidebar-role-row">
+        <span class="role-chip role-chip-${roleMeta.key}">
+          ${icon(roleMeta.iconName, 'ng-icon ng-icon-xs')}
+          <span>${esc(roleMeta.label)}</span>
         </span>
-        ${badge}
-      </button>`;
-  }).join('');
+        <span class="sidebar-role-scope">${esc(roleMeta.subtitle)}</span>
+      </div>
+    </div>`;
 }
 
 function renderCommandPalette() {
@@ -190,9 +273,11 @@ export function renderShell(innerHtml) {
   const activePage = store.activePage;
   const collapsed = store.sidebarCollapsed;
   const user = store.currentUser;
+  const roleMeta = getRoleMeta(user?.role);
+  const mobileTabs = roleMeta.isOps ? MOBILE_BOTTOM_TABS_OPS : MOBILE_BOTTOM_TABS_VIEWER;
   const activeAlertsCount = store.alerts.filter((a) => a.status !== 'Resolved').length;
   const pendingUsers =
-    user?.role === 'Admin' && store.authModeSource !== 'sandbox'
+    roleMeta.isAdmin && store.authModeSource !== 'sandbox'
       ? store.accounts.filter((u) => !u.approved)
       : [];
   const pendingUsersCount = pendingUsers.length;
@@ -238,7 +323,7 @@ export function renderShell(innerHtml) {
           .join('');
 
   return `
-    <div class="app-shell">
+    <div class="app-shell role-${roleMeta.key}">
       <aside class="sidebar ${collapsed ? 'collapsed' : ''}" aria-label="Primary navigation">
         <div class="sidebar-head">
           <div class="brand-row">
@@ -256,19 +341,11 @@ export function renderShell(innerHtml) {
         </div>
 
         <nav class="sidebar-nav">
-          ${renderNavButtons(activePage, activeAlertsCount, pendingUsersCount, collapsed)}
+          ${renderNavButtons(activePage, activeAlertsCount, pendingUsersCount, collapsed, roleMeta)}
         </nav>
 
         <div class="sidebar-foot">
-          ${
-            !collapsed && user
-              ? `
-            <div class="sidebar-user">
-              <div class="sidebar-user-name">${esc(user.username)}</div>
-              <div class="sidebar-user-meta">${esc(user.role)} · ${esc(user.email)}</div>
-            </div>`
-              : ''
-          }
+          ${!collapsed && user ? renderRoleUserCard(user, roleMeta) : ''}
           <button type="button" class="btn" style="width:100%" data-action="logout">
             ${icon('logout', 'ng-icon ng-icon-sm')}
             ${collapsed ? '' : '<span>Sign Out</span>'}
@@ -292,18 +369,10 @@ export function renderShell(innerHtml) {
               </button>
             </div>
             <nav class="sidebar-nav">
-              ${renderNavButtons(activePage, activeAlertsCount, pendingUsersCount, false)}
+              ${renderNavButtons(activePage, activeAlertsCount, pendingUsersCount, false, roleMeta)}
             </nav>
             <div class="sidebar-foot">
-              ${
-                user
-                  ? `
-                <div class="sidebar-user">
-                  <div class="sidebar-user-name">${esc(user.username)}</div>
-                  <div class="sidebar-user-meta">${esc(user.role)} · ${esc(user.email)}</div>
-                </div>`
-                  : ''
-              }
+              ${user ? renderRoleUserCard(user, roleMeta) : ''}
               <button type="button" class="btn btn-touch" style="width:100%" data-action="logout">
                 ${icon('logout', 'ng-icon ng-icon-sm')}
                 <span>Sign Out</span>
@@ -315,7 +384,7 @@ export function renderShell(innerHtml) {
       }
 
       <div class="main-col">
-        <header class="topbar">
+        <header class="topbar topbar-role-${roleMeta.key}">
           <div class="topbar-left">
             <button
               type="button"
@@ -328,6 +397,10 @@ export function renderShell(innerHtml) {
             <span class="topbar-crumb">NetGuard</span>
             <span class="topbar-crumb">/</span>
             <h1 class="topbar-title">${esc(pageMeta.label)}</h1>
+            <span class="topbar-role-badge role-badge-${roleMeta.key}" title="${esc(roleMeta.subtitle)}">
+              ${icon(roleMeta.iconName, 'ng-icon ng-icon-xs')}
+              <span>${esc(roleMeta.badge)}</span>
+            </span>
           </div>
 
           <div class="topbar-right">
@@ -384,11 +457,32 @@ export function renderShell(innerHtml) {
               ${icon(store.theme === 'dark' ? 'sun' : 'moon', 'ng-icon')}
             </button>
 
-            <button type="button" class="btn btn-primary desktop-cta" data-action="navigate" data-page="simulation-lab">
-              Open Simulation Lab
-            </button>
+            ${
+              roleMeta.isOps
+                ? `<button type="button" class="btn btn-primary desktop-cta" data-action="navigate" data-page="simulation-lab">
+                    ${icon('flask', 'ng-icon ng-icon-xs')}
+                    <span>Open Simulation Lab</span>
+                  </button>`
+                : `<button type="button" class="btn btn-viewer-cta desktop-cta" data-action="navigate" data-page="speed-test">
+                    ${icon('gauge', 'ng-icon ng-icon-xs')}
+                    <span>Run Speed Test</span>
+                  </button>`
+            }
           </div>
         </header>
+
+        ${
+          !roleMeta.isOps
+            ? `<div class="viewer-mode-bar" role="status">
+                <span class="viewer-mode-main">
+                  ${icon('eye', 'ng-icon ng-icon-xs')}
+                  <strong>Viewer Read-Only Mode:</strong>
+                  <span>Monitor live traffic, run speed tests, inspect topology, export reports &amp; comment on alerts.</span>
+                </span>
+                <span class="viewer-mode-hint">Firewall, simulation &amp; user controls require Admin.</span>
+              </div>`
+            : ''
+        }
 
         ${renderSpikeBanner()}
         <main class="page-main" id="ng-page-main">
@@ -396,7 +490,7 @@ export function renderShell(innerHtml) {
         </main>
 
         <nav class="mobile-bottom-nav" aria-label="Quick mobile navigation">
-          ${MOBILE_BOTTOM_TABS.map((t) => {
+          ${mobileTabs.map((t) => {
             const isActive = activePage === t.id;
             const dot = t.id === 'alerts-center' && activeAlertsCount > 0 ? `<span class="mbn-badge">${activeAlertsCount}</span>` : '';
             return `

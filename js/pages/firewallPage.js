@@ -95,8 +95,10 @@ export function renderFirewallPage() {
         </div>
         <div class="card kpi-card-last">
           <div class="kpi-label">Access Mode</div>
-          <div class="kpi-value" style="font-size:18px;margin-top:10px">${esc(canModify ? 'Read / Write' : 'Read / Export')}</div>
-          <div class="kpi-sub">Role: ${esc(currentUser?.role || 'Viewer')}</div>
+          <div class="kpi-value ${canModify ? 'text-sky' : 'text-emerald'}" style="font-size:18px;margin-top:10px">${esc(canModify ? 'Read / Write' : 'Read / Export')}</div>
+          <div class="kpi-sub">
+            <span class="role-chip role-chip-${currentUser?.role === 'Admin' ? 'admin' : currentUser?.role === 'Analyst' ? 'analyst' : 'viewer'}">${esc(currentUser?.role || 'Viewer')}</span>
+          </div>
         </div>
       </div>
 
@@ -118,7 +120,7 @@ export function renderFirewallPage() {
             </div>
             ${
               !canModify
-                ? `<p class="text-xs text-subtle">Viewer accounts have read-only access to the blocklist and full access to copy or export firewall scripts. Contact an Analyst or Administrator to add or remove rules.</p>`
+                ? `<div class="role-notice-bar" role="note">${icon('lock', 'ng-icon ng-icon-sm')}<span><strong>Viewer Read-Only:</strong> You can inspect blocked IPs and export firewall scripts, but only <strong>Admin</strong> or <strong>Analyst</strong> accounts can add, pause, or remove rules.</span></div>`
                 : ''
             }
             <form id="ng-fw-form" class="stack-xs">

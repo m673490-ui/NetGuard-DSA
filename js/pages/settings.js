@@ -41,8 +41,86 @@ export function renderSettingsPage() {
   const pendingUsers = accounts.filter((u) => !u.approved);
   const approvedUsers = accounts.filter((u) => u.approved);
 
+  const isAdminRole = currentUser?.role === 'Admin';
+  const isAnalystRole = currentUser?.role === 'Analyst';
+  const isViewerRole = !isAdminRole && !isAnalystRole;
+  const activeColClass = (colRole) => {
+    if (colRole === 'Admin' && isAdminRole) return 'rbac-active-col';
+    if (colRole === 'Analyst' && isAnalystRole) return 'rbac-active-col';
+    if (colRole === 'Viewer' && isViewerRole) return 'rbac-active-viewer';
+    return '';
+  };
+
+  const permRows = [
+    ['Live monitoring, Topology & Speed Test', 'yes', 'yes', 'yes'],
+    ['Traffic Playback, Reports & PCAP Export', 'yes', 'yes', 'yes'],
+    ['Post shared alert comments', 'yes', 'yes', 'yes'],
+    ['Triage alerts & escalate incidents', 'yes', 'yes', 'no'],
+    ['Trigger spikes & run Simulation Lab', 'yes', 'yes', 'no'],
+    ['Add, toggle & delete Firewall rules', 'yes', 'yes', 'no'],
+    ['Configure rules & Auto-Mitigation', 'yes', 'yes', 'no'],
+    ['Approve users, roles & view all sessions', 'yes', 'no', 'no'],
+    ['Change retention policy & run backups', 'yes', 'no', 'no'],
+  ];
+  const cellMarkup = (val) =>
+    val === 'yes'
+      ? `<span class="rbac-yes" title="Allowed" aria-label="Allowed">${icon('check', 'ng-icon ng-icon-xs')}<span class="rbac-cell-text">Allowed</span></span>`
+      : `<span class="rbac-no" title="Locked" aria-label="Locked">${icon('lock', 'ng-icon ng-icon-xs')}<span class="rbac-cell-text">Locked</span></span>`;
+
   return `
     <div class="stack">
+      <div class="role-notice-bar ${isAdminRole ? 'admin-bar' : ''}" role="status">
+        ${icon(isAdminRole ? 'shieldCheck' : isAnalystRole ? 'shield' : 'eye', 'ng-icon ng-icon-sm')}
+        <div>
+          <strong>Signed in as ${esc(currentUser?.username || 'user')} (${esc(currentUser?.role || 'Viewer')})</strong> —
+          ${
+            isAdminRole
+              ? 'You have full Administrator access across user approvals, role changes, retention policy, signed backups, firewall, and simulations.'
+              : isAnalystRole
+                ? 'You have Analyst operations access for alert triage, firewall rules, and simulations. User management and backups require Admin.'
+                : 'You have Viewer read-only access. You can customize your theme, view your own active sessions, and inspect monitoring data. Administrative controls are locked below.'
+          }
+        </div>
+      </div>
+
+      <div class="card card-lg stack-sm">
+        <div class="flex-between">
+          <div>
+            <h3 class="section-title">Admin vs Analyst vs Viewer Access Matrix</h3>
+            <p class="text-xs text-subtle" style="margin-top:2px">Your active account column is highlighted below. Restrictions are enforced on both the UI and backend server.</p>
+          </div>
+          <span class="role-chip role-chip-${isAdminRole ? 'admin' : isAnalystRole ? 'analyst' : 'viewer'}">
+            ${icon(isAdminRole ? 'shieldCheck' : isAnalystRole ? 'shield' : 'eye', 'ng-icon ng-icon-xs')}
+            <span>Your Role: ${esc(currentUser?.role || 'Viewer')}</span>
+          </span>
+        </div>
+        <div class="table-wrap">
+          <table class="ng-table compact rbac-matrix-table">
+            <thead>
+              <tr>
+                <th>Capability</th>
+                <th class="${activeColClass('Admin')}">Admin${isAdminRole ? '<span class="rbac-you"> (You)</span>' : ''}</th>
+                <th class="${activeColClass('Analyst')}">Analyst${isAnalystRole ? '<span class="rbac-you"> (You)</span>' : ''}</th>
+                <th class="${activeColClass('Viewer')}">Viewer${isViewerRole ? '<span class="rbac-you"> (You)</span>' : ''}</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${permRows
+                .map(
+                  ([label, a, an, v]) => `
+                <tr>
+                  <td class="text-primary">${esc(label)}</td>
+                  <td class="${activeColClass('Admin')}">${cellMarkup(a)}</td>
+                  <td class="${activeColClass('Analyst')}">${cellMarkup(an)}</td>
+                  <td class="${activeColClass('Viewer')}">${cellMarkup(v)}</td>
+                </tr>`
+                )
+                .join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       <div class="grid-2">
         <div class="card card-lg stack-sm">
           <h3 class="section-title">Appearance &amp; Theme</h3>
@@ -72,14 +150,17 @@ export function renderSettingsPage() {
         </div>
 
         <div class="card card-lg stack-sm">
-          <h3 class="section-title">Data Retention Policy (Days)</h3>
+          <div class="flex-between">
+            <h3 class="section-title">Data Retention Policy (Days)</h3>
+            ${!canManageUsers ? `<span class="role-chip role-chip-admin">${icon('lock', 'ng-icon ng-icon-xs')}Admin Only</span>` : ''}
+          </div>
           <div class="grid-2-tight">
             ${Object.entries(retentionPolicy)
               .map(
                 ([k, v]) => `
               <div class="field">
                 <label class="field-label">${esc(k.replace(/Days$/, '').replace(/([A-Z])/g, ' $1'))}</label>
-                <input type="number" min="1" max="3650" class="input font-mono" value="${v}" data-action="retention-input" data-key="${k}" />
+                <input type="number" min="1" max="3650" class="input font-mono" value="${v}" data-action="retention-input" data-key="${k}" ${canManageUsers ? '' : 'disabled'} />
               </div>`
               )
               .join('')}
@@ -169,7 +250,7 @@ export function renderSettingsPage() {
           isSandbox
             ? `<p class="text-xs text-subtle">Running in ephemeral Evaluation Sandbox. Sign out and sign in with Google or a SQL account to manage real persisted users.</p>`
             : !canManageUsers
-              ? `<p class="text-xs text-subtle">Administrator role is required to view and manage registered accounts.</p>`
+              ? `<div class="role-notice-bar" role="note">${icon('lock', 'ng-icon ng-icon-sm')}<span><strong>Admin Only:</strong> Viewing and managing registered accounts, approvals, and role assignments requires an Administrator account.</span></div>`
               : approvedUsers.length === 0
                 ? `<p class="text-xs text-subtle">No approved user accounts found yet.</p>`
                 : `
@@ -198,11 +279,14 @@ export function renderSettingsPage() {
                             <td class="text-subtle">${esc(u.email)}</td>
                             <td class="text-muted">${esc(providerLabel)}</td>
                             <td>
-                              <select class="select" style="width:auto" data-action="user-role" data-uid="${esc(u.id)}" ${canManageUsers ? '' : 'disabled'}>
-                                <option value="Admin" ${u.role === 'Admin' ? 'selected' : ''}>Admin</option>
-                                <option value="Analyst" ${u.role === 'Analyst' ? 'selected' : ''}>Analyst</option>
-                                <option value="Viewer" ${u.role === 'Viewer' ? 'selected' : ''}>Viewer</option>
-                              </select>
+                              <div class="inline-row" style="gap:6px">
+                                <span class="role-chip role-chip-${u.role === 'Admin' ? 'admin' : u.role === 'Analyst' ? 'analyst' : 'viewer'}">${esc(u.role)}</span>
+                                <select class="select" style="width:auto" data-action="user-role" data-uid="${esc(u.id)}" aria-label="Role for ${esc(u.username)}" ${canManageUsers ? '' : 'disabled'}>
+                                  <option value="Admin" ${u.role === 'Admin' ? 'selected' : ''}>Admin</option>
+                                  <option value="Analyst" ${u.role === 'Analyst' ? 'selected' : ''}>Analyst</option>
+                                  <option value="Viewer" ${u.role === 'Viewer' ? 'selected' : ''}>Viewer</option>
+                                </select>
+                              </div>
                             </td>
                             <td class="text-subtle whitespace-nowrap">${esc(u.lastLoginDevice || '—')}</td>
                             <td class="${isLocked ? 'text-rose' : 'text-subtle'}">${isLocked ? 'Locked' : 'OK'}</td>
@@ -337,7 +421,10 @@ export function renderSettingsPage() {
       }
 
       <div class="card card-lg stack-sm">
-        <h3 class="section-title">SHA-256 Verified Backup &amp; Restore</h3>
+        <div class="flex-between">
+          <h3 class="section-title">SHA-256 Verified Backup &amp; Restore</h3>
+          ${!canBackup ? `<span class="role-chip role-chip-admin">${icon('lock', 'ng-icon ng-icon-xs')}Admin Only</span>` : ''}
+        </div>
         <div class="toolbar-group">
           <button type="button" class="btn btn-primary" data-action="backup-export" ${canBackup ? '' : 'disabled'}>
             ${icon('download', 'ng-icon ng-icon-sm')}

@@ -37,7 +37,7 @@ export function renderAutoMitigationPage() {
                   ${icon('zap', 'ng-icon ng-icon-sm')}
                   <span>Simulate Threshold Breach</span>
                 </button>`
-              : `<span class="text-xs text-amber font-semibold">Read-only Viewer Mode</span>`
+              : `<span class="role-chip role-chip-viewer">${icon('lock', 'ng-icon ng-icon-xs')}<span>Viewer · Read-Only</span></span>`
           }
         </div>
 
