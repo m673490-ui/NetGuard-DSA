@@ -1,3 +1,4 @@
+import { renderRoleNoticeBar } from '../components/roleUi.js';
 import { exportTrafficToCsv } from '../core/csv.js';
 import { DEFAULT_SIMULATION_CONFIGS } from '../core/simulator.js';
 import { downloadTextFile, esc, icon } from '../dom.js';
@@ -38,14 +39,16 @@ export function renderSimulationLabPage() {
     <div class="stack">
       ${
         !canRun
-          ? `<div class="role-notice-bar" role="note">
-              ${icon('lock', 'ng-icon ng-icon-sm')}
-              <span><strong>Viewer Read-Only Mode:</strong> You can inspect saved simulation history and replay past runs, but only <strong>Admin</strong> or <strong>Analyst</strong> accounts can launch new synthetic traffic simulations.</span>
-            </div>`
-          : `<div class="role-notice-bar admin-bar" role="note">
-              ${icon('shieldAlert', 'ng-icon ng-icon-sm')}
-              <span><strong>Isolated Traffic Simulator (${esc(store.currentUser?.role || 'Admin')}):</strong> Emits safe synthetic records directly into the CircularQueue -&gt; FlowEngine -&gt; Detection Pipeline. Completed runs and triggered alerts are automatically saved to Cloud SQL.</span>
-            </div>`
+          ? renderRoleNoticeBar(
+              'Viewer',
+              '<strong>Viewer Read-Only Mode:</strong> You can inspect saved simulation history and replay past runs, but only <strong>Admin</strong> or <strong>Analyst</strong> accounts can launch new synthetic traffic simulations.',
+              { iconOverride: 'lock' }
+            )
+          : renderRoleNoticeBar(
+              store.currentUser?.role,
+              `<strong>Isolated Traffic Simulator (${esc(store.currentUser?.role || 'Admin')}):</strong> Emits safe synthetic records directly into the CircularQueue -&gt; FlowEngine -&gt; Detection Pipeline. Completed runs and triggered alerts are automatically saved to Cloud SQL.`,
+              { iconOverride: 'shieldAlert' }
+            )
       }
 
       <div class="card card-lg stack">

@@ -1,3 +1,4 @@
+import { resolvePortalFromUrl } from './core/roles.js';
 import { bindLoginView, cleanupLoginView, renderLoginView } from './components/loginView.js';
 import { bindShell, renderShell } from './components/shell.js';
 import { bindAlertsCenterPage, renderAlertsCenterPage } from './pages/alertsCenter.js';
@@ -81,11 +82,7 @@ function renderApp() {
 }
 
 function resolvePortalFromLocation() {
-  const hash = String(window.location.hash || '').toLowerCase();
-  const path = String(window.location.pathname || '').toLowerCase();
-  if (hash === '#/admin-login' || hash === '#admin-login' || path === '/admin-login') return 'admin';
-  if (hash === '#/viewer-login' || hash === '#viewer-login' || path === '/viewer-login') return 'viewer';
-  return 'choose';
+  return resolvePortalFromUrl(window.location.hash, window.location.pathname);
 }
 
 store.ui.loginPortal = resolvePortalFromLocation();

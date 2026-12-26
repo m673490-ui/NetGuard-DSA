@@ -1,27 +1,10 @@
-const ROLE_PERMISSIONS = {
-  Admin: new Set([
-    'view_dashboard',
-    'run_simulation',
-    'import_csv',
-    'manage_alerts',
-    'manage_incidents',
-    'configure_rules',
-    'manage_users',
-    'manage_backups',
-    'export_reports',
-    'change_settings',
-  ]),
-  Analyst: new Set([
-    'view_dashboard',
-    'run_simulation',
-    'import_csv',
-    'manage_alerts',
-    'manage_incidents',
-    'configure_rules',
-    'export_reports',
-  ]),
-  Viewer: new Set(['view_dashboard', 'export_reports']),
-};
+import { ROLE_META } from './roles.js';
+
+const ROLE_PERMISSIONS = Object.freeze({
+  Admin: new Set(ROLE_META.Admin.permissions),
+  Analyst: new Set(ROLE_META.Analyst.permissions),
+  Viewer: new Set(ROLE_META.Viewer.permissions),
+});
 
 export function hasPermission(role, action) {
   return Boolean(ROLE_PERMISSIONS[role]?.has(action));

@@ -8,6 +8,7 @@ import {
   DEFAULT_SLA_POLICIES,
   INITIAL_WATCHLIST,
 } from './core/intelligence.js';
+import { isOpsRole, normalizePortal, portalHashFor } from './core/roles.js';
 import {
   assertPermission,
   authenticateAccount,
@@ -1603,7 +1604,7 @@ class NetGuardStore {
   }
 
   setLoginPortal(portal, { updateHash = true } = {}) {
-    const clean = portal === 'admin' || portal === 'viewer' ? portal : 'choose';
+    const clean = normalizePortal(portal) || 'choose';
     this.ui.loginPortal = clean;
     this.ui.loginMode = this.needsInitialAdmin && clean === 'admin' ? 'setup' : 'login';
     this.ui.loginError = null;
@@ -1612,7 +1613,7 @@ class NetGuardStore {
     this.ui.loginConfirmPassword = '';
     this.ui.loginCapsLock = false;
     if (updateHash && typeof window !== 'undefined') {
-      const targetHash = clean === 'admin' ? '#/admin-login' : clean === 'viewer' ? '#/viewer-login' : '#/';
+      const targetHash = portalHashFor(clean);
       if (window.location.hash !== targetHash) {
         window.location.hash = targetHash;
       }
@@ -1621,9 +1622,9 @@ class NetGuardStore {
   }
 
   async signInWithGoogleSql(portal) {
-    const cleanPortal = portal === 'admin' || portal === 'viewer' ? portal : this.ui.loginPortal;
-    if (cleanPortal !== 'admin' && cleanPortal !== 'viewer') {
-      return { ok: false, error: 'Please select either the Admin Login or Viewer Login page first.' };
+    const cleanPortal = normalizePortal(portal) || normalizePortal(this.ui.loginPortal);
+    if (!cleanPortal) {
+      return { ok: false, error: 'Please select the Admin, Analyst, or Viewer Login page first.' };
     }
     try {
       const { idToken } = await signInWithGooglePopup();
@@ -1664,9 +1665,9 @@ class NetGuardStore {
 
   async login(identifier, password, remember = false, portal) {
     const cleanId = String(identifier || '').trim();
-    const cleanPortal = portal === 'admin' || portal === 'viewer' ? portal : this.ui.loginPortal;
-    if (cleanPortal !== 'admin' && cleanPortal !== 'viewer') {
-      return { ok: false, error: 'Please select either the Admin Login or Viewer Login page first.' };
+    const cleanPortal = normalizePortal(portal) || normalizePortal(this.ui.loginPortal);
+    if (!cleanPortal) {
+      return { ok: false, error: 'Please select the Admin, Analyst, or Viewer Login page first.' };
     }
     try {
       const res = await fetch('/api/auth/login', {
@@ -1699,7 +1700,7 @@ class NetGuardStore {
   }
 
   async registerUser(username, displayName, email, password, autoSignInIfAdmin = false, portal = 'viewer') {
-    const cleanPortal = portal === 'admin' || portal === 'viewer' ? portal : 'viewer';
+    const cleanPortal = normalizePortal(portal) || 'viewer';
     try {
       const res = await fetch('/api/auth/register', {
         method: 'POST',
@@ -1872,7 +1873,7 @@ class NetGuardStore {
     if (!isValidIpOrCidrClient(cleanIp)) {
       return { ok: false, error: 'Enter a valid IPv4, IPv6, or CIDR address (e.g. 203.0.113.45 or 198.51.100.0/24).' };
     }
-    if (this.currentUser?.role !== 'Admin' && this.currentUser?.role !== 'Analyst') {
+    if (!isOpsRole(this.currentUser?.role)) {
       return { ok: false, error: 'Analyst or Administrator permission required to modify firewall rules.' };
     }
     if (this.authModeSource === 'sandbox') {
@@ -2217,6 +2218,42 @@ class NetGuardStore {
       return false;
     } catch {
       return false;
+    }
+  }
+
+  async createStaffAccount({ username, displayName, email, password, role = 'Analyst' }) {
+    if (!this.currentUser) return { ok: false, error: 'Sign in required.' };
+    assertPermission(this.currentUser.role, 'manage_users');
+    if (this.authModeSource === 'sandbox') return { ok: false, error: 'Not available in sandbox mode.' };
+    try {
+      const headers = await this._getAuthHeaders();
+      const res = await fetch('/api/users/create', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          username: String(username || '').trim(),
+          displayName: String(displayName || '').trim(),
+          email: String(email || '').trim(),
+          password,
+          role,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.user) {
+        return { ok: false, error: data.error || 'Could not create account.' };
+      }
+      this.ui.userActionNotice = `Created approved ${data.user.role} account "${data.user.username}". They can now sign in via the ${data.user.role} Portal.`;
+      this._appendAudit(
+        this.currentUser.username,
+        this.currentUser.role,
+        'UserMgmt',
+        'StaffAccountCreated',
+        `Created ${data.user.role} account ${data.user.username} (${data.user.email}).`
+      );
+      await this.loadAdminUsers();
+      return { ok: true, user: data.user };
+    } catch {
+      return { ok: false, error: 'Unable to reach server to create account.' };
     }
   }
 

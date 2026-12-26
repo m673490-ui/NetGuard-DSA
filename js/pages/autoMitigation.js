@@ -1,3 +1,5 @@
+import { renderRoleChip } from '../components/roleUi.js';
+import { isOpsRole } from '../core/roles.js';
 import { esc, icon } from '../dom.js';
 import { store } from '../state.js';
 
@@ -15,7 +17,7 @@ function formatRemaining(expiresAt) {
 }
 
 export function renderAutoMitigationPage() {
-  const canWrite = store.currentUser?.role === 'Admin' || store.currentUser?.role === 'Analyst';
+  const canWrite = isOpsRole(store.currentUser?.role);
   const rules = store.mitigationRules || [];
   const pending = store.pendingMitigations || [];
   const activeBlocks = store.activeAutoBlocks || [];
@@ -37,7 +39,7 @@ export function renderAutoMitigationPage() {
                   ${icon('zap', 'ng-icon ng-icon-sm')}
                   <span>Simulate Threshold Breach</span>
                 </button>`
-              : `<span class="role-chip role-chip-viewer">${icon('lock', 'ng-icon ng-icon-xs')}<span>Viewer · Read-Only</span></span>`
+              : renderRoleChip('Viewer', { labelOverride: 'Viewer · Read-Only', iconOverride: 'lock' })
           }
         </div>
 

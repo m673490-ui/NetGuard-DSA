@@ -4,6 +4,8 @@ import {
   renderDonutChart,
   renderHorizontalBarList,
 } from '../components/charts.js';
+import { renderRoleChip } from '../components/roleUi.js';
+import { getRoleMeta } from '../core/roles.js';
 import { esc, icon } from '../dom.js';
 import { store } from '../state.js';
 
@@ -275,8 +277,7 @@ export function renderDashboardPage() {
   const cumulativeMb = (Math.max(stats.totalBytes, totalBytesIngested || 0) / 1024).toFixed(1);
 
   const canSimulate = store.can('run_simulation');
-  const dashRole = store.currentUser?.role || 'Viewer';
-  const dashRoleKey = dashRole === 'Admin' ? 'admin' : dashRole === 'Analyst' ? 'analyst' : 'viewer';
+  const dashMeta = getRoleMeta(store.currentUser?.role);
 
   return `
     <div class="stack">
@@ -286,10 +287,7 @@ export function renderDashboardPage() {
             <span class="live-pulse-dot ${dotCls}"></span>
             <span>${esc(liveLabel)}</span>
           </span>
-          <span class="role-chip role-chip-${dashRoleKey}">
-            ${icon(dashRole === 'Admin' ? 'shieldCheck' : dashRole === 'Analyst' ? 'shield' : 'eye', 'ng-icon ng-icon-xs')}
-            <span>${esc(dashRole === 'Viewer' ? 'Viewer · Read-Only' : `${dashRole} Controls`)}</span>
-          </span>
+          ${renderRoleChip(store.currentUser?.role, { labelOverride: dashMeta.controlLabel })}
           <div class="live-metric-strip">
             <span class="live-metric-item">Current Net RTT: <strong>${currentNetStats.rttMs !== null ? `${currentNetStats.rttMs} ms` : '--'}</strong></span>
             <span class="live-metric-item">Requests: <strong>${currentNetStats.resources.length}</strong></span>
@@ -305,7 +303,7 @@ export function renderDashboardPage() {
           ${
             spikeAlert
               ? `<button type="button" class="btn btn-amber" data-action="dash-calm-spike" ${canSimulate ? '' : 'disabled'}>${icon('check', 'ng-icon ng-icon-sm')}<span>Calm Spike</span></button>`
-              : `<button type="button" class="btn btn-spike-trigger" data-action="dash-trigger-spike" ${canSimulate ? '' : 'disabled title="Admin or Analyst account required to trigger simulated spikes"'}>${icon(canSimulate ? 'zap' : 'lock', 'ng-icon ng-icon-sm')}<span>${canSimulate ? 'Trigger Traffic Spike' : 'Spike (Admin Only)'}</span></button>`
+              : `<button type="button" class="btn btn-spike-trigger" data-action="dash-trigger-spike" ${canSimulate ? '' : 'disabled title="Admin or Analyst account required to trigger simulated spikes"'}>${icon(canSimulate ? 'zap' : 'lock', 'ng-icon ng-icon-sm')}<span>${canSimulate ? 'Trigger Traffic Spike' : 'Spike (Admin / Analyst)'}</span></button>`
           }
           <button type="button" class="btn" data-action="dash-audio" title="Toggle optional spike alert chime">
             ${icon('bell', 'ng-icon ng-icon-sm')}

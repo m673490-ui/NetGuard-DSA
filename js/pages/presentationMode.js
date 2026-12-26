@@ -1,4 +1,4 @@
-import { esc, icon } from '../dom.js';
+import { esc, icon, netGuardLogoSvg } from '../dom.js';
 import { store } from '../state.js';
 
 const STAGES = [
@@ -54,11 +54,14 @@ export function renderPresentationModePage() {
     <div class="stack">
       <div class="card card-lg stack-sm">
         <div class="flex-between">
-          <div>
-            <h2 class="section-title">Automated Multi-Stage Attack Demo (Presentation Mode)</h2>
-            <p class="text-xs text-subtle" style="margin-top:2px">
-              Guided 5-stage classroom walkthrough showing baseline traffic, reconnaissance, sudden spike detection, containment, and recovery.
-            </p>
+          <div class="brand-row" style="gap:12px">
+            ${netGuardLogoSvg(40)}
+            <div>
+              <h2 class="section-title">NetGuard · Automated Multi-Stage Attack Demo</h2>
+              <p class="text-xs text-subtle" style="margin-top:2px">
+                Guided 5-stage classroom walkthrough showing baseline traffic, reconnaissance, sudden spike detection, containment, and recovery.
+              </p>
+            </div>
           </div>
           <div class="toolbar-group">
             <label class="inline-row-nowrap text-xs text-subtle">

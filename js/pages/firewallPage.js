@@ -1,3 +1,5 @@
+import { renderRoleChip, renderRoleNoticeBar } from '../components/roleUi.js';
+import { isOpsRole } from '../core/roles.js';
 import { downloadTextFile, esc, icon } from '../dom.js';
 import { buildClientFirewallCommands, store } from '../state.js';
 
@@ -22,7 +24,7 @@ function copyToClipboard(text, label) {
 
 export function renderFirewallPage() {
   const { blockedIps, alerts, currentUser, authModeSource } = store;
-  const canModify = currentUser?.role === 'Admin' || currentUser?.role === 'Analyst';
+  const canModify = isOpsRole(currentUser?.role);
   const isSandbox = authModeSource === 'sandbox';
   const tab = store.ui.fwExportTab || 'iptables';
   const notice = store.ui.fwNotice || null;
@@ -95,9 +97,9 @@ export function renderFirewallPage() {
         </div>
         <div class="card kpi-card-last">
           <div class="kpi-label">Access Mode</div>
-          <div class="kpi-value ${canModify ? 'text-sky' : 'text-emerald'}" style="font-size:18px;margin-top:10px">${esc(canModify ? 'Read / Write' : 'Read / Export')}</div>
+          <div class="kpi-value ${canModify ? (currentUser?.role === 'Analyst' ? 'text-amber' : 'text-sky') : 'text-emerald'}" style="font-size:18px;margin-top:10px">${esc(canModify ? 'Read / Write' : 'Read / Export')}</div>
           <div class="kpi-sub">
-            <span class="role-chip role-chip-${currentUser?.role === 'Admin' ? 'admin' : currentUser?.role === 'Analyst' ? 'analyst' : 'viewer'}">${esc(currentUser?.role || 'Viewer')}</span>
+            ${renderRoleChip(currentUser?.role)}
           </div>
         </div>
       </div>
@@ -120,7 +122,11 @@ export function renderFirewallPage() {
             </div>
             ${
               !canModify
-                ? `<div class="role-notice-bar" role="note">${icon('lock', 'ng-icon ng-icon-sm')}<span><strong>Viewer Read-Only:</strong> You can inspect blocked IPs and export firewall scripts, but only <strong>Admin</strong> or <strong>Analyst</strong> accounts can add, pause, or remove rules.</span></div>`
+                ? renderRoleNoticeBar(
+                    'Viewer',
+                    '<strong>Viewer Read-Only:</strong> You can inspect blocked IPs and export firewall scripts, but only <strong>Admin</strong> or <strong>Analyst</strong> accounts can add, pause, or remove rules.',
+                    { iconOverride: 'lock' }
+                  )
                 : ''
             }
             <form id="ng-fw-form" class="stack-xs">

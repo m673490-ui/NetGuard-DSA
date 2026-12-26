@@ -1,3 +1,4 @@
+import { getRoleMeta, isOpsRole } from '../core/roles.js';
 import { esc, icon, netGuardLogoSvg } from '../dom.js';
 import { store } from '../state.js';
 
@@ -16,7 +17,7 @@ export const NAV_ITEMS = [
   { id: 'firewall', label: 'Firewall & Blocking', icon: 'shield', group: 'ops', restricted: 'ops' },
   { id: 'auto-mitigation', label: 'Auto-Mitigation', icon: 'shieldZap', group: 'ops', restricted: 'ops' },
   { id: 'simulation-lab', label: 'Simulation Lab', icon: 'flask', group: 'ops', restricted: 'ops' },
-  { id: 'settings', label: 'Settings', icon: 'settings', group: 'ops', restricted: 'admin' },
+  { id: 'settings', label: 'Settings', icon: 'settings', group: 'admin', restricted: 'admin' },
 ];
 
 const MOBILE_BOTTOM_TABS_OPS = [
@@ -33,40 +34,6 @@ const MOBILE_BOTTOM_TABS_VIEWER = [
   { id: 'speed-test', label: 'Speed', icon: 'gauge' },
 ];
 
-function getRoleMeta(role) {
-  if (role === 'Admin') {
-    return {
-      key: 'admin',
-      label: 'Admin',
-      badge: 'ADMIN CONSOLE',
-      subtitle: 'Full System Access',
-      iconName: 'shieldCheck',
-      isOps: true,
-      isAdmin: true,
-    };
-  }
-  if (role === 'Analyst') {
-    return {
-      key: 'analyst',
-      label: 'Analyst',
-      badge: 'ANALYST OPS',
-      subtitle: 'Triage & Firewall Access',
-      iconName: 'shield',
-      isOps: true,
-      isAdmin: false,
-    };
-  }
-  return {
-    key: 'viewer',
-    label: 'Viewer',
-    badge: 'VIEWER · READ-ONLY',
-    subtitle: 'Monitor Only Access',
-    iconName: 'eye',
-    isOps: false,
-    isAdmin: false,
-  };
-}
-
 function renderNavItem(item, activePage, activeAlertsCount, pendingUsersCount, isCollapsed, roleMeta) {
   const isActive = activePage === item.id;
   const isReadOnlyItem =
@@ -81,7 +48,8 @@ function renderNavItem(item, activePage, activeAlertsCount, pendingUsersCount, i
     } else if (item.id === 'settings' && roleMeta.isAdmin && pendingUsersCount > 0) {
       badge = `<span class="nav-badge nav-badge-amber" title="${pendingUsersCount} pending access request(s)">${pendingUsersCount}</span>`;
     } else if (isReadOnlyItem) {
-      badge = `<span class="nav-lock-tag" title="Read-only for Viewer accounts">${icon('lock', 'ng-icon ng-icon-xs')}</span>`;
+      const lockTitle = item.restricted === 'admin' ? 'Admin-only settings inside' : 'Read-only for Viewer accounts';
+      badge = `<span class="nav-lock-tag" title="${lockTitle}">${icon('lock', 'ng-icon ng-icon-xs')}</span>`;
     }
   }
   return `
@@ -90,7 +58,7 @@ function renderNavItem(item, activePage, activeAlertsCount, pendingUsersCount, i
       class="nav-item ${isActive ? 'active' : ''} ${isReadOnlyItem ? 'is-readonly-nav' : ''}"
       data-action="navigate"
       data-page="${item.id}"
-      title="${esc(isReadOnlyItem ? `${item.label} (View Only)` : item.label)}"
+      title="${esc(isReadOnlyItem ? `${item.label} (${item.restricted === 'admin' ? 'Admin Only Controls' : 'View Only'})` : item.label)}"
     >
       <span class="nav-item-main">
         ${icon(item.icon, 'ng-icon')}
@@ -103,18 +71,22 @@ function renderNavItem(item, activePage, activeAlertsCount, pendingUsersCount, i
 function renderNavButtons(activePage, activeAlertsCount, pendingUsersCount, isCollapsed, roleMeta) {
   const monitorItems = NAV_ITEMS.filter((i) => i.group === 'monitor');
   const opsItems = NAV_ITEMS.filter((i) => i.group === 'ops');
+  const adminItems = NAV_ITEMS.filter((i) => i.group === 'admin');
+  const monitorHeader = isCollapsed ? '' : `<div class="nav-section-label">Monitoring &amp; Analysis</div>`;
   const opsHeader = isCollapsed
     ? `<div class="nav-divider" aria-hidden="true"></div>`
-    : `<div class="nav-section-label">${roleMeta.isOps ? 'Admin &amp; Operations' : 'Restricted (View Only)'}</div>`;
-  const monitorHeader = isCollapsed
-    ? ''
-    : `<div class="nav-section-label">Monitoring &amp; Analysis</div>`;
+    : `<div class="nav-section-label">${roleMeta.isOps ? 'SOC Operations' : 'Operations (View Only)'}</div>`;
+  const adminHeader = isCollapsed
+    ? `<div class="nav-divider" aria-hidden="true"></div>`
+    : `<div class="nav-section-label">${roleMeta.isAdmin ? 'Administration' : 'Admin Controls (Locked)'}</div>`;
 
   return (
     monitorHeader +
     monitorItems.map((item) => renderNavItem(item, activePage, activeAlertsCount, pendingUsersCount, isCollapsed, roleMeta)).join('') +
     opsHeader +
-    opsItems.map((item) => renderNavItem(item, activePage, activeAlertsCount, pendingUsersCount, isCollapsed, roleMeta)).join('')
+    opsItems.map((item) => renderNavItem(item, activePage, activeAlertsCount, pendingUsersCount, isCollapsed, roleMeta)).join('') +
+    adminHeader +
+    adminItems.map((item) => renderNavItem(item, activePage, activeAlertsCount, pendingUsersCount, isCollapsed, roleMeta)).join('')
   );
 }
 
@@ -243,7 +215,7 @@ function renderShortcutsModal() {
 function renderSpikeBanner() {
   const sp = store.spikeAlert;
   if (!sp) return '';
-  const canBlock = store.currentUser?.role === 'Admin' || store.currentUser?.role === 'Analyst';
+  const canBlock = isOpsRole(store.currentUser?.role);
   return `
     <div class="spike-banner-wrap" role="alert" aria-live="assertive">
       <div class="spike-banner">
@@ -327,8 +299,15 @@ export function renderShell(innerHtml) {
       <aside class="sidebar ${collapsed ? 'collapsed' : ''}" aria-label="Primary navigation">
         <div class="sidebar-head">
           <div class="brand-row">
-            ${netGuardLogoSvg(28)}
-            ${collapsed ? '' : `<span class="brand-name">NetGuard</span>`}
+            ${netGuardLogoSvg(34)}
+            ${
+              collapsed
+                ? ''
+                : `<div class="brand-stack">
+                    <span class="brand-name">NetGuard</span>
+                    <span class="brand-sub">Security Console</span>
+                  </div>`
+            }
           </div>
           <button
             type="button"
@@ -361,8 +340,11 @@ export function renderShell(innerHtml) {
           <aside class="mobile-drawer">
             <div class="sidebar-head">
               <div class="brand-row">
-                ${netGuardLogoSvg(28)}
-                <span class="brand-name">NetGuard</span>
+                ${netGuardLogoSvg(34)}
+                <div class="brand-stack">
+                  <span class="brand-name">NetGuard</span>
+                  <span class="brand-sub">Security Console</span>
+                </div>
               </div>
               <button type="button" class="btn-ghost-icon" data-action="close-mobile-menu" aria-label="Close navigation menu">
                 ${icon('x', 'ng-icon ng-icon-lg')}
@@ -394,7 +376,7 @@ export function renderShell(innerHtml) {
             >
               ${icon('menu', 'ng-icon')}
             </button>
-            <span class="topbar-crumb">NetGuard</span>
+            <span class="topbar-crumb topbar-brand-crumb">${netGuardLogoSvg(22)}<span>NetGuard</span></span>
             <span class="topbar-crumb">/</span>
             <h1 class="topbar-title">${esc(pageMeta.label)}</h1>
             <span class="topbar-role-badge role-badge-${roleMeta.key}" title="${esc(roleMeta.subtitle)}">
@@ -458,30 +440,44 @@ export function renderShell(innerHtml) {
             </button>
 
             ${
-              roleMeta.isOps
+              roleMeta.isAdmin
                 ? `<button type="button" class="btn btn-primary desktop-cta" data-action="navigate" data-page="simulation-lab">
                     ${icon('flask', 'ng-icon ng-icon-xs')}
                     <span>Open Simulation Lab</span>
                   </button>`
-                : `<button type="button" class="btn btn-viewer-cta desktop-cta" data-action="navigate" data-page="speed-test">
-                    ${icon('gauge', 'ng-icon ng-icon-xs')}
-                    <span>Run Speed Test</span>
-                  </button>`
+                : roleMeta.isOps
+                  ? `<button type="button" class="btn btn-analyst-cta desktop-cta" data-action="navigate" data-page="alerts-center">
+                      ${icon('alert', 'ng-icon ng-icon-xs')}
+                      <span>Triage Alerts${activeAlertsCount > 0 ? ` (${activeAlertsCount})` : ''}</span>
+                    </button>`
+                  : `<button type="button" class="btn btn-viewer-cta desktop-cta" data-action="navigate" data-page="speed-test">
+                      ${icon('gauge', 'ng-icon ng-icon-xs')}
+                      <span>Run Speed Test</span>
+                    </button>`
             }
           </div>
         </header>
 
         ${
-          !roleMeta.isOps
-            ? `<div class="viewer-mode-bar" role="status">
+          roleMeta.key === 'analyst'
+            ? `<div class="viewer-mode-bar analyst-mode-bar" role="status">
                 <span class="viewer-mode-main">
-                  ${icon('eye', 'ng-icon ng-icon-xs')}
-                  <strong>Viewer Read-Only Mode:</strong>
-                  <span>Monitor live traffic, run speed tests, inspect topology, export reports &amp; comment on alerts.</span>
+                  ${icon('shield', 'ng-icon ng-icon-xs')}
+                  <strong>Analyst Operations Mode:</strong>
+                  <span>Triage alerts, escalate incidents, manage firewall rules, auto-mitigation &amp; simulations.</span>
                 </span>
-                <span class="viewer-mode-hint">Firewall, simulation &amp; user controls require Admin.</span>
+                <span class="viewer-mode-hint">User creation, role changes, retention &amp; backups require Admin.</span>
               </div>`
-            : ''
+            : !roleMeta.isOps
+              ? `<div class="viewer-mode-bar" role="status">
+                  <span class="viewer-mode-main">
+                    ${icon('eye', 'ng-icon ng-icon-xs')}
+                    <strong>Viewer Read-Only Mode:</strong>
+                    <span>Monitor live traffic, run speed tests, inspect topology, export reports &amp; comment on alerts.</span>
+                  </span>
+                  <span class="viewer-mode-hint">Firewall, simulation &amp; user controls require Admin or Analyst.</span>
+                </div>`
+              : ''
         }
 
         ${renderSpikeBanner()}

@@ -23,19 +23,9 @@ export function downloadTextFile(content, filename, mime = 'text/plain;charset=u
   URL.revokeObjectURL(url);
 }
 
-export function netGuardLogoSvg(size = 32) {
-  return `
-    <svg width="${size}" height="${size}" viewBox="0 0 40 40" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-      <path d="M20 3L6 8.8V19.6C6 28.4 12 35.6 20 38C28 35.6 34 28.4 34 19.6V8.8L20 3Z" class="logo-shield" stroke-width="2" stroke-linejoin="round" />
-      <path d="M14 17L20 12L26 17M14 17V24L20 28M26 17V24L20 28M14 17L26 24M26 17L14 24" class="logo-mesh" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-      <circle cx="20" cy="12" r="2" class="logo-dot-sky" />
-      <circle cx="14" cy="17" r="1.8" class="logo-dot-cyan" />
-      <circle cx="26" cy="17" r="1.8" class="logo-dot-cyan" />
-      <circle cx="14" cy="24" r="1.8" class="logo-dot-sky" />
-      <circle cx="26" cy="24" r="1.8" class="logo-dot-sky" />
-      <circle cx="20" cy="28" r="2" class="logo-dot-cyan" />
-    </svg>
-  `;
+export function netGuardLogoSvg(size = 32, extraClass = '') {
+  const cls = extraClass ? `ng-brand-logo ${extraClass}` : 'ng-brand-logo';
+  return `<img src="/assets/netguard-logo.jpg" width="${size}" height="${size}" alt="NetGuard scientific emblem" class="${cls}" referrerpolicy="no-referrer" decoding="async" style="width:${size}px;height:${size}px" />`;
 }
 
 const ICON_PATHS = {

@@ -2,6 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {
+  formatPortalLabel,
+  getPortalMismatchError,
+  getRoleMeta,
+  isAdminRole,
+  isOpsRole,
+  isRoleAllowedOnPortal,
+  normalizePortal,
+  portalHashFor,
+  RBAC_MATRIX_ROWS,
+  requiredPortalForRole,
+  resolvePortalFromUrl,
+} from './roles.js';
+import {
   AdjacencyListGraph,
   binarySearch,
   CircularQueue,
@@ -254,5 +267,44 @@ test('PCAP codec round-trips IPv4 TCP/SYN, UDP/DNS, IPv6 HTTPS and rejects inval
   assert.equal(parsed.records[2].sourceIp, '2001:db8:10::42');
   const bad = parsePcapBuffer(new Uint8Array(32));
   assert.equal(bad.ok, false);
+});
+
+test('Roles abstraction enforces strict 1:1 Admin, Analyst, and Viewer portals', () => {
+  assert.equal(normalizePortal('ADMIN'), 'admin');
+  assert.equal(normalizePortal('analyst'), 'analyst');
+  assert.equal(normalizePortal('viewer'), 'viewer');
+  assert.equal(normalizePortal('guest'), null);
+
+  assert.equal(requiredPortalForRole('Admin'), 'admin');
+  assert.equal(requiredPortalForRole('Analyst'), 'analyst');
+  assert.equal(requiredPortalForRole('Viewer'), 'viewer');
+
+  assert.equal(isRoleAllowedOnPortal('Admin', 'admin'), true);
+  assert.equal(isRoleAllowedOnPortal('Admin', 'analyst'), false);
+  assert.equal(isRoleAllowedOnPortal('Analyst', 'analyst'), true);
+  assert.equal(isRoleAllowedOnPortal('Analyst', 'admin'), false);
+  assert.equal(isRoleAllowedOnPortal('Viewer', 'viewer'), true);
+  assert.equal(isRoleAllowedOnPortal('Viewer', 'analyst'), false);
+
+  assert.equal(isAdminRole('Admin'), true);
+  assert.equal(isAdminRole('Analyst'), false);
+  assert.equal(isOpsRole('Admin'), true);
+  assert.equal(isOpsRole('Analyst'), true);
+  assert.equal(isOpsRole('Viewer'), false);
+
+  assert.equal(resolvePortalFromUrl('#/analyst-login', '/'), 'analyst');
+  assert.equal(resolvePortalFromUrl('#/admin-login', '/'), 'admin');
+  assert.equal(resolvePortalFromUrl('#/viewer-login', '/'), 'viewer');
+  assert.equal(resolvePortalFromUrl('#/', '/analyst-login'), 'analyst');
+  assert.equal(resolvePortalFromUrl('#/', '/'), 'choose');
+  assert.equal(portalHashFor('analyst'), '#/analyst-login');
+  assert.equal(formatPortalLabel('analyst'), 'Analyst');
+  assert.equal(formatPortalLabel('unknown'), '—');
+
+  assert.match(getPortalMismatchError('Analyst', 'admin'), /Analyst accounts cannot sign in on the Admin Login page/i);
+  assert.match(getPortalMismatchError('Admin', 'analyst'), /Analyst Login page.*Admin Login page/i);
+  assert.equal(getRoleMeta('Analyst').key, 'analyst');
+  assert.ok(RBAC_MATRIX_ROWS.length >= 10);
+  assert.equal(RBAC_MATRIX_ROWS[0].analyst, 'Analyst');
 });
 

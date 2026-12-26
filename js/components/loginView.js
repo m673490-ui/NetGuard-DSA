@@ -1,3 +1,4 @@
+import { PORTAL_IDS, PORTAL_META, getPortalMeta, normalizePortal } from '../core/roles.js';
 import { esc, googleBrandSvg, icon, netGuardLogoSvg } from '../dom.js';
 import { store } from '../state.js';
 
@@ -137,17 +138,14 @@ function updateConfirmMatchDom(root, pw, confirmPw) {
 
 export function renderLoginView() {
   const isSetup = store.needsInitialAdmin;
-  const portal = store.ui.loginPortal === 'admin' || store.ui.loginPortal === 'viewer' ? store.ui.loginPortal : 'choose';
+  const portal = normalizePortal(store.ui.loginPortal) || 'choose';
+  const portalMeta = getPortalMeta(portal);
   const mode =
-    portal === 'admin'
-      ? isSetup
-        ? 'setup'
-        : 'login'
-      : isSetup
-        ? 'setup'
-        : store.ui.loginMode === 'register'
-          ? 'register'
-          : 'login';
+    isSetup && portal === 'admin'
+      ? 'setup'
+      : portalMeta?.allowSelfRegister && store.ui.loginMode === 'register'
+        ? 'register'
+        : 'login';
   const err = store.ui.loginError;
   const notice = store.ui.loginNotice;
   const loading = Boolean(store.ui.loginLoading);
@@ -166,22 +164,18 @@ export function renderLoginView() {
       ? 'Select Access Portal'
       : mode === 'setup'
         ? 'Initial Admin Setup'
-        : portal === 'admin'
-          ? 'Admin & Analyst Login'
-          : mode === 'register'
-            ? 'Request Viewer Account'
-            : 'Viewer Login';
+        : mode === 'register'
+          ? 'Request Viewer Account'
+          : portalMeta.heading;
 
   const subheading =
     portal === 'choose'
-      ? 'Sign in with a valid database-verified account to enter NetGuard. Choose the portal that matches your role.'
+      ? 'Sign in with a valid database-verified account to enter NetGuard. Choose the dedicated portal for your role.'
       : mode === 'setup'
         ? 'Create the first administrator account to secure this NetGuard workspace.'
-        : portal === 'admin'
-          ? 'Restricted portal for Administrator and Analyst accounts. Viewer accounts are blocked here.'
-          : mode === 'register'
-            ? 'New password accounts start as Viewer and remain pending until approved by an Administrator.'
-            : 'Dedicated read-only portal for Viewer accounts. Admins and Analysts must use the Admin Login page.';
+        : mode === 'register'
+          ? portalMeta.calloutText
+          : portalMeta.subheading;
 
   const submitLabel = loading
     ? mode === 'login'
@@ -191,9 +185,14 @@ export function renderLoginView() {
       ? 'Create Admin Account'
       : mode === 'register'
         ? 'Submit Viewer Request'
-        : portal === 'admin'
-          ? 'Sign In to Admin Portal'
-          : 'Sign In to Viewer Portal';
+        : portalMeta?.submitLabel || 'Sign In';
+
+  const submitClass =
+    portal === 'viewer'
+      ? 'btn-viewer-submit'
+      : portal === 'analyst'
+        ? 'btn-analyst-submit'
+        : '';
 
   const submitIcon = mode === 'setup' ? 'shieldCheck' : mode === 'register' ? 'userPlus' : 'lock';
   const pwVal = store.ui.loginPassword || '';
@@ -216,8 +215,11 @@ export function renderLoginView() {
 
         <div class="login-hero-top">
           <div class="brand-row">
-            ${netGuardLogoSvg(32)}
-            <span class="brand-name brand-name-light">NetGuard</span>
+            ${netGuardLogoSvg(44, 'ng-brand-logo-hero')}
+            <div class="brand-stack">
+              <span class="brand-name brand-name-light brand-name-lg">NetGuard</span>
+              <span class="brand-sub brand-sub-light">Network Security Lab</span>
+            </div>
           </div>
           <button type="button" class="hero-theme-btn" data-action="toggle-theme" aria-label="${esc(themeLabel)}">
             ${icon(themeIcon, 'ng-icon ng-icon-sm')}
@@ -253,8 +255,11 @@ export function renderLoginView() {
       <main class="login-panel">
         <div class="login-mobile-brand">
           <div class="brand-row">
-            ${netGuardLogoSvg(28)}
-            <span class="brand-name">NetGuard</span>
+            ${netGuardLogoSvg(34)}
+            <div class="brand-stack">
+              <span class="brand-name">NetGuard</span>
+              <span class="brand-sub">Network Security Lab</span>
+            </div>
           </div>
           <button type="button" class="btn btn-sm btn-touch" data-action="toggle-theme" aria-label="${esc(themeLabel)}">
             ${icon(themeIcon, 'ng-icon ng-icon-sm')}
@@ -262,23 +267,35 @@ export function renderLoginView() {
           </button>
         </div>
 
-        <div class="login-card ${portal === 'admin' ? 'portal-theme-admin' : portal === 'viewer' ? 'portal-theme-viewer' : ''}">
+        <div class="login-card ${portalMeta ? `portal-theme-${portalMeta.id}` : ''}">
           ${
-            portal !== 'choose'
+            portalMeta
               ? `
             <div class="portal-back-row">
               <button type="button" class="portal-back-btn" data-action="open-portal" data-portal="choose" ${busy ? 'disabled' : ''}>
                 ${icon('chevronLeft', 'ng-icon ng-icon-xs')}
                 <span>All Portals</span>
               </button>
-              <span class="portal-badge ${portal === 'admin' ? 'portal-badge-admin' : 'portal-badge-viewer'}">
-                ${icon(portal === 'admin' ? 'shieldCheck' : 'eye', 'ng-icon ng-icon-xs')}
-                <span>${portal === 'admin' ? 'ADMIN & ANALYST' : 'VIEWER ACCESS'}</span>
+              <span class="portal-badge portal-badge-${portalMeta.id}">
+                ${icon(portalMeta.iconName, 'ng-icon ng-icon-xs')}
+                <span>${esc(portalMeta.badge)}</span>
               </span>
             </div>`
               : ''
           }
 
+          ${
+            portal === 'choose'
+              ? `
+            <div class="login-card-brand">
+              ${netGuardLogoSvg(40)}
+              <div class="brand-stack">
+                <span class="brand-name">NetGuard</span>
+                <span class="brand-sub">IDS · Analytics · SOC Console</span>
+              </div>
+            </div>`
+              : ''
+          }
           <div class="login-card-head">
             <h2>${esc(heading)}</h2>
             <p>${esc(subheading)}</p>
@@ -290,39 +307,33 @@ export function renderLoginView() {
             ${err ? `<div class="alert-error" role="alert">${esc(err)}</div>` : ''}
             ${notice ? `<div class="alert-success" role="status">${esc(notice)}</div>` : ''}
             <div class="portal-list" role="navigation" aria-label="Login portals">
-              <button type="button" class="portal-card portal-card-admin" data-action="open-portal" data-portal="admin">
-                <span class="portal-icon portal-icon-admin" aria-hidden="true">
-                  ${icon('shieldCheck', 'ng-icon')}
-                </span>
-                <span class="portal-card-body">
-                  <span class="portal-card-title">Admin &amp; Analyst Portal</span>
-                  <span class="portal-card-desc">Full SOC operations &amp; administrative control.</span>
-                  <span class="portal-cap-list">
-                    <span class="portal-cap allow">${icon('check', 'ng-icon ng-icon-xs')}Firewall, IP blocking &amp; rules</span>
-                    <span class="portal-cap allow">${icon('check', 'ng-icon ng-icon-xs')}Approve users &amp; run backups</span>
-                    <span class="portal-cap allow">${icon('check', 'ng-icon ng-icon-xs')}Run traffic simulations &amp; spikes</span>
-                  </span>
-                  <span class="portal-card-meta">Sign in only · Admin &amp; Analyst accounts</span>
-                </span>
-                <span class="portal-card-arrow" aria-hidden="true">${icon('chevronRight', 'ng-icon ng-icon-sm')}</span>
-              </button>
-
-              <button type="button" class="portal-card portal-card-viewer" data-action="open-portal" data-portal="viewer">
-                <span class="portal-icon portal-icon-viewer" aria-hidden="true">
-                  ${icon('eye', 'ng-icon')}
-                </span>
-                <span class="portal-card-body">
-                  <span class="portal-card-title">Viewer Portal</span>
-                  <span class="portal-card-desc">Read-only monitoring &amp; network visibility.</span>
-                  <span class="portal-cap-list">
-                    <span class="portal-cap allow-viewer">${icon('check', 'ng-icon ng-icon-xs')}Live traffic, speed test &amp; reports</span>
-                    <span class="portal-cap allow-viewer">${icon('check', 'ng-icon ng-icon-xs')}Inspect alerts, topology &amp; comment</span>
-                    <span class="portal-cap deny">${icon('lock', 'ng-icon ng-icon-xs')}No firewall, simulation, or user edits</span>
-                  </span>
-                  <span class="portal-card-meta">Viewer login &amp; new access requests</span>
-                </span>
-                <span class="portal-card-arrow" aria-hidden="true">${icon('chevronRight', 'ng-icon ng-icon-sm')}</span>
-              </button>
+              ${PORTAL_IDS.map((pid) => {
+                const pm = PORTAL_META[pid];
+                const allowCls = pid === 'viewer' ? 'allow-viewer' : pid === 'analyst' ? 'allow-analyst' : 'allow';
+                return `
+                  <button type="button" class="portal-card portal-card-${pm.id}" data-action="open-portal" data-portal="${pm.id}">
+                    <span class="portal-icon portal-icon-${pm.id}" aria-hidden="true">
+                      ${icon(pm.iconName, 'ng-icon')}
+                    </span>
+                    <span class="portal-card-body">
+                      <span class="portal-card-title">${esc(pm.cardTitle)}</span>
+                      <span class="portal-card-desc">${esc(pm.cardDesc)}</span>
+                      <span class="portal-cap-list">
+                        ${pm.capabilities
+                          .map(
+                            (cap) => `
+                          <span class="portal-cap ${cap.kind === 'deny' ? 'deny' : allowCls}">
+                            ${icon(cap.kind === 'deny' ? 'lock' : 'check', 'ng-icon ng-icon-xs')}
+                            <span>${esc(cap.text)}</span>
+                          </span>`
+                          )
+                          .join('')}
+                      </span>
+                      <span class="portal-card-meta">${esc(pm.cardMeta)}</span>
+                    </span>
+                    <span class="portal-card-arrow" aria-hidden="true">${icon('chevronRight', 'ng-icon ng-icon-sm')}</span>
+                  </button>`;
+              }).join('')}
             </div>
 
             <div class="login-gate-banner" role="note">
@@ -360,9 +371,9 @@ export function renderLoginView() {
                 >Request Account</button>
               </div>`
                   : `
-              <div class="setup-callout" role="note">
-                ${icon('shield', 'ng-icon ng-icon-sm')}
-                <span>Role verified on the server. Viewer accounts are automatically rejected on this portal.</span>
+              <div class="setup-callout ${portal === 'analyst' ? 'setup-callout-analyst' : ''}" role="note">
+                ${icon(portalMeta.calloutIcon, 'ng-icon ng-icon-sm')}
+                <span>${esc(portalMeta.calloutText)}</span>
               </div>`
             }
 
@@ -371,7 +382,7 @@ export function renderLoginView() {
 
             <button type="button" class="btn-google" data-action="google-signin" ${busy ? 'disabled' : ''}>
               ${googleLoading ? '<span class="login-spinner" aria-hidden="true"></span>' : googleBrandSvg(18)}
-              <span>${googleLoading ? 'Connecting to Google...' : `Continue with Google (${portal === 'admin' ? 'Admin' : 'Viewer'})`}</span>
+              <span>${googleLoading ? 'Connecting to Google...' : esc(portalMeta.googleLabel)}</span>
             </button>
 
             <div class="auth-divider" role="separator">
@@ -395,7 +406,7 @@ export function renderLoginView() {
                     autocorrect="off"
                     spellcheck="false"
                     autocomplete="username"
-                    placeholder="${portal === 'admin' ? 'admin.ops or admin@company.com' : mode === 'login' ? 'viewer.name or viewer@email.com' : 'e.g. alex.chen'}"
+                    placeholder="${esc(mode === 'register' ? 'e.g. alex.chen' : portalMeta.placeholderLogin)}"
                     value="${esc(store.ui.loginUsername || '')}"
                     ${busy ? 'disabled' : ''}
                   />
@@ -500,23 +511,28 @@ export function renderLoginView() {
                 </div>`
               }
 
-              <button type="submit" class="btn btn-primary btn-lg login-submit ${portal === 'viewer' ? 'btn-viewer-submit' : ''}" ${busy ? 'disabled' : ''}>
+              <button type="submit" class="btn btn-primary btn-lg login-submit ${submitClass}" ${busy ? 'disabled' : ''}>
                 ${loading ? '<span class="login-spinner login-spinner-light" aria-hidden="true"></span>' : icon(submitIcon, 'ng-icon')}
                 <span>${esc(submitLabel)}</span>
               </button>
             </form>
 
             <div class="portal-switch-row">
-              <span>${portal === 'admin' ? 'Have a Viewer account?' : 'Administrator or Analyst?'}</span>
-              <button
-                type="button"
-                class="portal-switch-link"
-                data-action="open-portal"
-                data-portal="${portal === 'admin' ? 'viewer' : 'admin'}"
-                ${busy ? 'disabled' : ''}
-              >
-                ${portal === 'admin' ? 'Go to Viewer Login' : 'Go to Admin Login'}
-              </button>
+              <span>Switch portal:</span>
+              ${PORTAL_IDS.filter((pid) => pid !== portal)
+                .map(
+                  (pid) => `
+                <button
+                  type="button"
+                  class="portal-switch-link portal-switch-${pid}"
+                  data-action="open-portal"
+                  data-portal="${pid}"
+                  ${busy ? 'disabled' : ''}
+                >
+                  ${esc(PORTAL_META[pid].label)} Login
+                </button>`
+                )
+                .join('<span class="text-faint" aria-hidden="true">·</span>')}
             </div>`
           }
 
@@ -687,7 +703,7 @@ export function bindLoginView(root) {
       store.ui.loginLoading = true;
       store.notify();
 
-      const portal = store.ui.loginPortal === 'admin' || store.ui.loginPortal === 'viewer' ? store.ui.loginPortal : 'choose';
+      const portal = normalizePortal(store.ui.loginPortal) || 'choose';
       try {
         if (mode === 'setup') {
           const res = await store.createInitialAdmin(username, username, email, password);

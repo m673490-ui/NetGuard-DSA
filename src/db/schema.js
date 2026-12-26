@@ -16,6 +16,7 @@ export const users = pgTable('users', {
   avatarUrl: text('avatar_url'),
   lastLoginAt: timestamp('last_login_at', { withTimezone: true }),
   lastLoginDevice: text('last_login_device'),
+  lastLoginPortal: text('last_login_portal'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
@@ -28,6 +29,7 @@ export const loginSessions = pgTable('login_sessions', {
   tokenHash: text('token_hash').notNull().unique(),
   deviceLabel: text('device_label'),
   userAgent: text('user_agent'),
+  portal: text('portal').notNull().default('viewer'),
   expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
@@ -38,6 +40,7 @@ export const authAuditLogs = pgTable('auth_audit_logs', {
   userId: integer('user_id').references(() => users.id, { onDelete: 'set null' }),
   actor: text('actor').notNull(),
   eventType: text('event_type').notNull(),
+  portal: text('portal'),
   deviceInfo: text('device_info'),
   ipAddress: text('ip_address'),
   details: text('details'),

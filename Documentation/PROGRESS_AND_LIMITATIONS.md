@@ -25,18 +25,30 @@ Modular Clean Architecture / MVVM C# `.NET 8` projects under `/NetGuard/`:
 
 ## 3. Live Web Runtime (`index.html`, `css/styles.css`, `js/`, `server.js`)
 - Frontend uses **pure HTML, CSS3, and vanilla JavaScript ES modules** with unused React/Tailwind dependencies removed from `package.json`, served by a **pure JavaScript Express host (`server.js`)** on port `3000`.
-- `src/db/schema.ts` and `src/db/drizzle.config.ts` remain only as schema metadata for AI Studio's `cloudsql.UpdateSchema` migration tool; zero TypeScript runs at runtime.
-- **Database-backed Authentication & Security Ops**: Live user accounts, hashed opaque sessions (`login_sessions`), sign-in audit events (`auth_audit_logs`), simulation/live-capture/CSV sessions (`capture_sessions`), packet records (`traffic_records`), triggered alerts with triage (`saved_alerts`), shared investigation comments (`alert_comments`), and blocked IP rules (`blocked_ips`) run on hosted **Cloud SQL (PostgreSQL)**.
-- **4 Major Multi-User Features**:
-  1. **Persistent Alert Triage & Shared Incident Notes**: SQL-backed alert status, assignee, Saved Triage History tab, and cross-user comment threads (Viewers can read & post observations).
-  2. **Firewall & Blocking Page**: Dedicated page with persistent IP/CIDR blocklist, quick suggestions from live alerts, one-click `Block IP` from Alerts Center, and copy/download scripts for `iptables`/`ip6tables`, Windows Firewall PowerShell, and `pfSense`.
-  3. **Active Session Manager**: Section in Settings listing signed-in devices/browsers with `Current Device` label and one-click `Revoke` (Admin can revoke any session; Analysts/Viewers revoke their own).
-  4. **Real-Time SSE Notifications**: `GET /api/events` stream broadcasting instant updates for pending viewer requests, alert triage changes, new comments, blocked IPs, saved captures, and forced session revocation.
+- **Scientific Brand Identity**: Custom NetGuard scientific hexagon/orbital emblem generated and stored at `/public/assets/netguard-logo.jpg` (served at `/assets/netguard-logo.jpg`). Rendered via `netGuardLogoSvg()` in `js/dom.js` across the login portal hero, mobile login header, portal gateway card, sidebar, mobile drawer, desktop topbar breadcrumb, Presentation Mode header, Settings architecture header, and browser favicon/touch icon (`index.html`).
+- `src/db/schema.ts` and `src/db/drizzle.config.ts` define schema metadata for AI Studio's `cloudsql.UpdateSchema` migration tool; `src/db/schema.js` is kept in sync as the runtime JavaScript Drizzle schema (including `users.last_login_portal`, `login_sessions.portal`, and `auth_audit_logs.portal`). Zero TypeScript runs at runtime.
+- **Database-backed Authentication & Strict 3-Portal Isolation**:
+  - Guest and sandbox bypasses are removed; valid Cloud SQL-verified sign-in is required to enter the app.
+  - Shared single-source-of-truth role and portal logic lives in `js/core/roles.js` (imported by both browser UI and Node.js server middleware/database helpers) and reusable badge/banner helpers live in `js/components/roleUi.js`.
+  - **Three Dedicated Login Portals** with strict 1:1 role enforcement on `/api/auth/login`, `/api/auth/register`, and `/api/auth/google`:
+    - **Admin Portal (`#/admin-login`, sky-blue)**: Full system governance, user creation/approvals, role assignment, retention policies, SHA-256 backups, firewall, and simulations.
+    - **Analyst Portal (`#/analyst-login`, amber)**: Dedicated SOC operations portal for Analyst credentials only (alert triage, incident playbooks, firewall blocking, auto-mitigation, and simulations; user/retention/backup controls locked).
+    - **Viewer Portal (`#/viewer-login`, emerald)**: Read-only monitoring, speed test, topology inspection, report/PCAP export, alert comments, and pending viewer access requests.
+  - **Admin-Only Analyst Provisioning**: Admins can create approved accounts with separate credentials directly via **Settings → Provision Analyst or Staff Account** (`POST /api/users/create`, protected by `requireAdmin`, hashed with salted `scrypt`).
+  - **Access Matrix & Role Separation**: Settings includes a live **Admin vs Analyst vs Viewer Access Matrix** highlighting the signed-in user's active column, alongside persistent role-tinted banners (`Analyst Operations Mode` and `Viewer Read-Only Mode`), locked sidebar sections, and `requireOps` / `requireAdmin` backend middleware.
+- **Real-Time Traffic & Classroom Demo Features**:
+  1. **Live Telemetry & Sudden Traffic Spike Alerts**: Dynamic device fleet, live stream rate tracking, sudden spike detection banner with alert chime option, and Admin/Analyst spike trigger controls.
+  2. **Live Capture, Traffic Playback & Presentation Mode**: Saved capture sessions, step-by-step replay controls, and an automated 5-stage guided classroom attack walkthrough.
+  3. **Auto-Mitigation Threshold Rules**: Configurable burst thresholds (`source_pps`, `syn_burst`, `dst_ports`) for automated recommendations or TTL firewall blocks.
+  4. **WiFi & Network Speed Test**: Live auth-protected latency/download/upload test endpoints (`/api/network/speedtest/*`).
+  5. **Persistent Alert Triage & Shared Incident Notes**: SQL-backed alert status, assignee, Saved Triage History tab, and cross-user comment threads (Viewers can read & post observations).
+  6. **Firewall & Blocking Page**: Persistent IP/CIDR blocklist, quick suggestions from live alerts, one-click `Block IP`, and export scripts for `iptables`/`ip6tables`, Windows Firewall PowerShell, and `pfSense`.
+  7. **Active Session Manager**: View and revoke active device sessions (Admin can revoke any session; Analysts/Viewers revoke their own).
+  8. **Real-Time SSE Notifications**: `GET /api/events` stream broadcasting instant updates for pending requests, alert triage changes, comments, blocked IPs, saved captures, and forced session revocation.
 - **Microsoft SQL Server Support (C# Backend)**: `/NetGuard/Database/SqlServer_Schema.sql` defines all 8 T-SQL tables paired with parameterized `SqlServerAuthRepository.cs`, `SqlServerTrafficRepository.cs`, and `SqlServerSecurityOpsRepository.cs`.
-- Pure JS unit tests live in `js/core/netguard.test.js` (`node --test`).
+- Pure JS unit tests live in `js/core/netguard.test.js` (`node --test js/core/netguard.test.js` — **14/14 tests passing**, including strict 3-portal RBAC/role abstraction tests).
 
 ## 4. Truthful Verification Status
 - **Hosted Preview Host vs C# Host**: AI Studio's preview container runs port `3000` through the pure JavaScript Express host (`server.js`) so hosted Cloud SQL (PostgreSQL) and Google Sign-In continue working seamlessly. The complete **C# .NET 8** backend (`NetGuard/NetGuard.Web`) implements full API parity for standalone deployment with Microsoft SQL Server.
-- **Cloud SQL Database**: Hosted Cloud SQL in AI Studio provisions **PostgreSQL**, not Microsoft SQL Server. All 8 PostgreSQL tables are applied and live; the Microsoft SQL Server T-SQL script and C# repositories are compiled and ready in `/NetGuard/`.
+- **Cloud SQL Database**: Hosted Cloud SQL in AI Studio provisions **PostgreSQL**, not Microsoft SQL Server. All 8 PostgreSQL tables (including portal tracking columns) are applied, synced in `src/db/schema.js`, and live; the Microsoft SQL Server T-SQL script and C# repositories are compiled and ready in `/NetGuard/`.
 - **Windows-Only Targets**: `NetGuard.Presentation.WPF` (`net8.0-windows`), Npcap live packet capture, and WiX `.msi` packaging require a Windows 10/11 host and cannot compile on Debian Linux.
-

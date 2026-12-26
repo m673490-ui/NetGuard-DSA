@@ -1,4 +1,6 @@
-import { downloadTextFile, esc, icon } from '../dom.js';
+import { renderAdminOnlyBadge, renderRoleChip, renderRoleNoticeBar } from '../components/roleUi.js';
+import { RBAC_MATRIX_ROWS, formatPortalLabel, getRoleMeta, isAdminRole } from '../core/roles.js';
+import { downloadTextFile, esc, icon, netGuardLogoSvg } from '../dom.js';
 import { store } from '../state.js';
 
 function formatShortTime(isoOrMs) {
@@ -26,6 +28,7 @@ function formatEventLabel(eventType) {
     role_updated: 'Role Updated',
     user_rejected: 'Request Declined',
     portal_mismatch: 'Wrong Portal Blocked',
+    staff_created: 'Staff Account Created',
   };
   return map[eventType] || String(eventType || 'Event').replace(/_/g, ' ');
 }
@@ -41,81 +44,60 @@ export function renderSettingsPage() {
   const pendingUsers = accounts.filter((u) => !u.approved);
   const approvedUsers = accounts.filter((u) => u.approved);
 
-  const isAdminRole = currentUser?.role === 'Admin';
-  const isAnalystRole = currentUser?.role === 'Analyst';
-  const isViewerRole = !isAdminRole && !isAnalystRole;
+  const roleMeta = getRoleMeta(currentUser?.role);
   const activeColClass = (colRole) => {
-    if (colRole === 'Admin' && isAdminRole) return 'rbac-active-col';
-    if (colRole === 'Analyst' && isAnalystRole) return 'rbac-active-col';
-    if (colRole === 'Viewer' && isViewerRole) return 'rbac-active-viewer';
-    return '';
+    if (colRole !== roleMeta.role) return '';
+    return `rbac-active-${roleMeta.key}`;
   };
 
-  const permRows = [
-    ['Live monitoring, Topology & Speed Test', 'yes', 'yes', 'yes'],
-    ['Traffic Playback, Reports & PCAP Export', 'yes', 'yes', 'yes'],
-    ['Post shared alert comments', 'yes', 'yes', 'yes'],
-    ['Triage alerts & escalate incidents', 'yes', 'yes', 'no'],
-    ['Trigger spikes & run Simulation Lab', 'yes', 'yes', 'no'],
-    ['Add, toggle & delete Firewall rules', 'yes', 'yes', 'no'],
-    ['Configure rules & Auto-Mitigation', 'yes', 'yes', 'no'],
-    ['Approve users, roles & view all sessions', 'yes', 'no', 'no'],
-    ['Change retention policy & run backups', 'yes', 'no', 'no'],
-  ];
-  const cellMarkup = (val) =>
-    val === 'yes'
+  const cellMarkup = (val, type = 'perm') => {
+    if (type === 'text') {
+      return `<span class="rbac-portal-text">${esc(val)}</span>`;
+    }
+    return val === 'yes'
       ? `<span class="rbac-yes" title="Allowed" aria-label="Allowed">${icon('check', 'ng-icon ng-icon-xs')}<span class="rbac-cell-text">Allowed</span></span>`
       : `<span class="rbac-no" title="Locked" aria-label="Locked">${icon('lock', 'ng-icon ng-icon-xs')}<span class="rbac-cell-text">Locked</span></span>`;
+  };
+
+  const staffErr = store.ui.staffCreateError;
+  const staffBusy = Boolean(store.ui.staffCreateLoading);
 
   return `
     <div class="stack">
-      <div class="role-notice-bar ${isAdminRole ? 'admin-bar' : ''}" role="status">
-        ${icon(isAdminRole ? 'shieldCheck' : isAnalystRole ? 'shield' : 'eye', 'ng-icon ng-icon-sm')}
-        <div>
-          <strong>Signed in as ${esc(currentUser?.username || 'user')} (${esc(currentUser?.role || 'Viewer')})</strong> —
-          ${
-            isAdminRole
-              ? 'You have full Administrator access across user approvals, role changes, retention policy, signed backups, firewall, and simulations.'
-              : isAnalystRole
-                ? 'You have Analyst operations access for alert triage, firewall rules, and simulations. User management and backups require Admin.'
-                : 'You have Viewer read-only access. You can customize your theme, view your own active sessions, and inspect monitoring data. Administrative controls are locked below.'
-          }
-        </div>
-      </div>
+      ${renderRoleNoticeBar(
+        currentUser?.role,
+        `<strong>Signed in as ${esc(currentUser?.username || 'user')} (${esc(roleMeta.label)})</strong> — ${esc(roleMeta.description)}`,
+        { roleAttr: 'status' }
+      )}
 
       <div class="card card-lg stack-sm">
         <div class="flex-between">
           <div>
             <h3 class="section-title">Admin vs Analyst vs Viewer Access Matrix</h3>
-            <p class="text-xs text-subtle" style="margin-top:2px">Your active account column is highlighted below. Restrictions are enforced on both the UI and backend server.</p>
+            <p class="text-xs text-subtle" style="margin-top:2px">Each role uses a dedicated sign-in portal and server-enforced permission set. Your active column is highlighted below.</p>
           </div>
-          <span class="role-chip role-chip-${isAdminRole ? 'admin' : isAnalystRole ? 'analyst' : 'viewer'}">
-            ${icon(isAdminRole ? 'shieldCheck' : isAnalystRole ? 'shield' : 'eye', 'ng-icon ng-icon-xs')}
-            <span>Your Role: ${esc(currentUser?.role || 'Viewer')}</span>
-          </span>
+          ${renderRoleChip(currentUser?.role, { labelOverride: `Your Role: ${roleMeta.label}` })}
         </div>
         <div class="table-wrap">
           <table class="ng-table compact rbac-matrix-table">
             <thead>
               <tr>
                 <th>Capability</th>
-                <th class="${activeColClass('Admin')}">Admin${isAdminRole ? '<span class="rbac-you"> (You)</span>' : ''}</th>
-                <th class="${activeColClass('Analyst')}">Analyst${isAnalystRole ? '<span class="rbac-you"> (You)</span>' : ''}</th>
-                <th class="${activeColClass('Viewer')}">Viewer${isViewerRole ? '<span class="rbac-you"> (You)</span>' : ''}</th>
+                <th class="${activeColClass('Admin')}">Admin${roleMeta.role === 'Admin' ? '<span class="rbac-you"> (You)</span>' : ''}</th>
+                <th class="${activeColClass('Analyst')}">Analyst${roleMeta.role === 'Analyst' ? '<span class="rbac-you"> (You)</span>' : ''}</th>
+                <th class="${activeColClass('Viewer')}">Viewer${roleMeta.role === 'Viewer' ? '<span class="rbac-you"> (You)</span>' : ''}</th>
               </tr>
             </thead>
             <tbody>
-              ${permRows
-                .map(
-                  ([label, a, an, v]) => `
+              ${RBAC_MATRIX_ROWS.map(
+                (row) => `
                 <tr>
-                  <td class="text-primary">${esc(label)}</td>
-                  <td class="${activeColClass('Admin')}">${cellMarkup(a)}</td>
-                  <td class="${activeColClass('Analyst')}">${cellMarkup(an)}</td>
-                  <td class="${activeColClass('Viewer')}">${cellMarkup(v)}</td>
+                  <td class="text-primary">${esc(row.label)}</td>
+                  <td class="${activeColClass('Admin')}">${cellMarkup(row.admin, row.type)}</td>
+                  <td class="${activeColClass('Analyst')}">${cellMarkup(row.analyst, row.type)}</td>
+                  <td class="${activeColClass('Viewer')}">${cellMarkup(row.viewer, row.type)}</td>
                 </tr>`
-                )
-                .join('')}
+              ).join('')}
             </tbody>
           </table>
         </div>
@@ -152,7 +134,7 @@ export function renderSettingsPage() {
         <div class="card card-lg stack-sm">
           <div class="flex-between">
             <h3 class="section-title">Data Retention Policy (Days)</h3>
-            ${!canManageUsers ? `<span class="role-chip role-chip-admin">${icon('lock', 'ng-icon ng-icon-xs')}Admin Only</span>` : ''}
+            ${!canManageUsers ? renderAdminOnlyBadge() : ''}
           </div>
           <div class="grid-2-tight">
             ${Object.entries(retentionPolicy)
@@ -230,6 +212,51 @@ export function renderSettingsPage() {
               </table>
             </div>`
           }
+        </div>
+        <div class="card card-lg stack-sm" id="ng-create-staff-card">
+          <div class="flex-between">
+            <div>
+              <div class="inline-row">
+                ${icon('userPlus', 'ng-icon ng-icon-sm text-amber')}
+                <h3 class="section-title">Provision Analyst or Staff Account</h3>
+              </div>
+              <p class="text-xs text-subtle" style="margin-top:2px">Create separate credentials for an Analyst (signs in at <code>#/analyst-login</code>), Admin (<code>#/admin-login</code>), or Viewer (<code>#/viewer-login</code>).</p>
+            </div>
+            ${renderAdminOnlyBadge()}
+          </div>
+          ${staffErr ? `<div class="alert-error" role="alert" style="margin-bottom:0">${esc(staffErr)}</div>` : ''}
+          <form id="ng-create-staff-form" class="grid-2-tight" novalidate>
+            <div class="field">
+              <label class="field-label" for="ng-staff-username">Username</label>
+              <input id="ng-staff-username" name="username" type="text" class="input font-mono" placeholder="e.g. analyst.soc" autocomplete="off" required ${staffBusy ? 'disabled' : ''} />
+            </div>
+            <div class="field">
+              <label class="field-label" for="ng-staff-display">Display Name</label>
+              <input id="ng-staff-display" name="displayName" type="text" class="input" placeholder="e.g. SOC Analyst" autocomplete="off" ${staffBusy ? 'disabled' : ''} />
+            </div>
+            <div class="field">
+              <label class="field-label" for="ng-staff-email">Email Address</label>
+              <input id="ng-staff-email" name="email" type="email" class="input" placeholder="analyst@company.com" autocomplete="off" required ${staffBusy ? 'disabled' : ''} />
+            </div>
+            <div class="field">
+              <label class="field-label" for="ng-staff-role">Role &amp; Dedicated Portal</label>
+              <select id="ng-staff-role" name="role" class="select" ${staffBusy ? 'disabled' : ''}>
+                <option value="Analyst" selected>Analyst (#/analyst-login)</option>
+                <option value="Admin">Admin (#/admin-login)</option>
+                <option value="Viewer">Viewer (#/viewer-login)</option>
+              </select>
+            </div>
+            <div class="field" style="grid-column:1 / -1">
+              <label class="field-label" for="ng-staff-password">Initial Password (10+ chars, upper, lower, number, symbol)</label>
+              <input id="ng-staff-password" name="password" type="password" class="input" placeholder="Create a strong password" autocomplete="new-password" required ${staffBusy ? 'disabled' : ''} />
+            </div>
+            <div class="inline-row" style="grid-column:1 / -1">
+              <button type="submit" class="btn btn-analyst-cta" ${staffBusy ? 'disabled' : ''}>
+                ${icon('userPlus', 'ng-icon ng-icon-xs')}
+                <span>${staffBusy ? 'Creating Account...' : 'Create Approved Account'}</span>
+              </button>
+            </div>
+          </form>
         </div>`
           : ''
       }
@@ -250,7 +277,7 @@ export function renderSettingsPage() {
           isSandbox
             ? `<p class="text-xs text-subtle">Running in ephemeral Evaluation Sandbox. Sign out and sign in with Google or a SQL account to manage real persisted users.</p>`
             : !canManageUsers
-              ? `<div class="role-notice-bar" role="note">${icon('lock', 'ng-icon ng-icon-sm')}<span><strong>Admin Only:</strong> Viewing and managing registered accounts, approvals, and role assignments requires an Administrator account.</span></div>`
+              ? renderRoleNoticeBar('Admin', '<strong>Admin Only:</strong> Viewing and managing registered accounts, approvals, and role assignments requires an Administrator account.', { iconOverride: 'lock' })
               : approvedUsers.length === 0
                 ? `<p class="text-xs text-subtle">No approved user accounts found yet.</p>`
                 : `
@@ -280,7 +307,7 @@ export function renderSettingsPage() {
                             <td class="text-muted">${esc(providerLabel)}</td>
                             <td>
                               <div class="inline-row" style="gap:6px">
-                                <span class="role-chip role-chip-${u.role === 'Admin' ? 'admin' : u.role === 'Analyst' ? 'analyst' : 'viewer'}">${esc(u.role)}</span>
+                                ${renderRoleChip(u.role)}
                                 <select class="select" style="width:auto" data-action="user-role" data-uid="${esc(u.id)}" aria-label="Role for ${esc(u.username)}" ${canManageUsers ? '' : 'disabled'}>
                                   <option value="Admin" ${u.role === 'Admin' ? 'selected' : ''}>Admin</option>
                                   <option value="Analyst" ${u.role === 'Analyst' ? 'selected' : ''}>Analyst</option>
@@ -320,7 +347,7 @@ export function renderSettingsPage() {
           }
         </div>
         <p class="text-xs text-subtle">${
-          currentUser?.role === 'Admin'
+          isAdminRole(currentUser?.role)
             ? 'Administrators can view and revoke any active device session immediately.'
             : 'View and revoke your own active browser or mobile device sessions.'
         }</p>
@@ -405,7 +432,7 @@ export function renderSettingsPage() {
                     <tr>
                       <td class="font-mono text-subtle whitespace-nowrap">${esc(formatShortTime(ev.createdAt))}</td>
                       <td class="font-mono text-primary">${esc(ev.actor)}</td>
-                      <td class="text-xs text-secondary whitespace-nowrap">${esc(ev.portal ? (ev.portal === 'admin' ? 'Admin' : 'Viewer') : '—')}</td>
+                      <td class="text-xs text-secondary whitespace-nowrap">${esc(formatPortalLabel(ev.portal))}</td>
                       <td class="text-secondary whitespace-nowrap">${esc(formatEventLabel(ev.eventType))}</td>
                       <td class="text-subtle whitespace-nowrap">${esc(ev.deviceInfo || '—')}</td>
                       <td class="text-muted">${esc(ev.details || '')}</td>
@@ -423,7 +450,7 @@ export function renderSettingsPage() {
       <div class="card card-lg stack-sm">
         <div class="flex-between">
           <h3 class="section-title">SHA-256 Verified Backup &amp; Restore</h3>
-          ${!canBackup ? `<span class="role-chip role-chip-admin">${icon('lock', 'ng-icon ng-icon-xs')}Admin Only</span>` : ''}
+          ${!canBackup ? renderAdminOnlyBadge() : ''}
         </div>
         <div class="toolbar-group">
           <button type="button" class="btn btn-primary" data-action="backup-export" ${canBackup ? '' : 'disabled'}>
@@ -440,7 +467,13 @@ export function renderSettingsPage() {
       </div>
 
       <div class="card card-lg stack-xs text-xs text-subtle">
-        <h3 class="section-title" style="margin-bottom:4px">Environment Capability &amp; Architecture Status</h3>
+        <div class="brand-row" style="margin-bottom:6px">
+          ${netGuardLogoSvg(32)}
+          <div class="brand-stack">
+            <h3 class="section-title">NetGuard · Environment Capability &amp; Architecture Status</h3>
+            <span class="brand-sub">Scientific Network Monitoring &amp; Threat Detection</span>
+          </div>
+        </div>
         <p><strong class="text-secondary">Web Runtime:</strong> Pure HTML, CSS3, and vanilla JavaScript ES Modules frontend served by a pure JavaScript Express API host (<code>server.js</code>) with Server-Sent Events (<code>/api/events</code>).</p>
         <p><strong class="text-secondary">Authentication &amp; Database:</strong> Hosted Cloud SQL (PostgreSQL) stores users, active sessions, audit events, capture sessions, packets, alert triage &amp; shared comments, and blocked IP rules, paired with Google Sign-In and salted server-side scrypt password hashing.</p>
         <p><strong class="text-secondary">C# .NET 8 Solution:</strong> Layered backend under <code>/NetGuard</code> including ASP.NET Core <code>NetGuard.Web</code> host (with SSE, alert triage/notes, firewall generator, and session APIs), WPF desktop client, Microsoft SQL Server T-SQL schema (<code>/NetGuard/Database/SqlServer_Schema.sql</code>) and repository adapters, EF Core SQLite traffic persistence, SharpPcap adapter, WiX MSI script, and xUnit/BenchmarkDotNet projects.</p>
@@ -532,6 +565,33 @@ export function bindSettingsPage(root) {
       if (uid) void store.unlockUser(uid);
     });
   });
+
+  const staffForm = root.querySelector('#ng-create-staff-form');
+  if (staffForm) {
+    staffForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(staffForm);
+      const username = String(fd.get('username') || '').trim();
+      const displayName = String(fd.get('displayName') || '').trim();
+      const email = String(fd.get('email') || '').trim();
+      const role = String(fd.get('role') || 'Analyst');
+      const password = String(fd.get('password') || '');
+      store.ui.staffCreateError = null;
+      store.ui.staffCreateLoading = true;
+      store.notify();
+      try {
+        const res = await store.createStaffAccount({ username, displayName, email, password, role });
+        if (!res.ok) {
+          store.ui.staffCreateError = res.error || 'Could not create account.';
+        } else {
+          store.ui.staffCreateError = null;
+        }
+      } finally {
+        store.ui.staffCreateLoading = false;
+        store.notify();
+      }
+    });
+  }
 
   const expBtn = root.querySelector('[data-action="backup-export"]');
   if (expBtn) {

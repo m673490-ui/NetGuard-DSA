@@ -650,6 +650,9 @@ html.dark .btn-google:hover:not(:disabled) {
 .portal-theme-admin {
   border-color: var(--border-sky);
 }
+.portal-theme-analyst {
+  border-color: rgba(245, 158, 11, 0.42);
+}
 .portal-theme-viewer {
   border-color: rgba(16, 185, 129, 0.35);
 }
@@ -697,6 +700,11 @@ html.dark .btn-google:hover:not(:disabled) {
   color: var(--accent-text);
   border: 1px solid var(--border-sky);
 }
+.portal-badge-analyst {
+  background: rgba(245, 158, 11, 0.14);
+  color: #f59e0b;
+  border: 1px solid rgba(245, 158, 11, 0.4);
+}
 .portal-badge-viewer {
   background: rgba(16, 185, 129, 0.12);
   color: #10b981;
@@ -731,6 +739,9 @@ html.dark .btn-google:hover:not(:disabled) {
 .portal-card-admin:hover {
   border-color: var(--accent);
 }
+.portal-card-analyst:hover {
+  border-color: #f59e0b;
+}
 .portal-card-viewer:hover {
   border-color: #10b981;
 }
@@ -748,6 +759,11 @@ html.dark .btn-google:hover:not(:disabled) {
   background: var(--bg-sky-soft);
   color: var(--accent-text);
   border: 1px solid var(--border-sky);
+}
+.portal-icon-analyst {
+  background: rgba(245, 158, 11, 0.14);
+  color: #f59e0b;
+  border: 1px solid rgba(245, 158, 11, 0.4);
 }
 .portal-icon-viewer {
   background: rgba(16, 185, 129, 0.12);
@@ -793,6 +809,7 @@ html.dark .btn-google:hover:not(:disabled) {
   color: var(--text-secondary);
 }
 .portal-cap.allow .ng-icon { color: var(--accent-text); flex: none; }
+.portal-cap.allow-analyst .ng-icon { color: #f59e0b; flex: none; }
 .portal-cap.allow-viewer .ng-icon { color: #10b981; flex: none; }
 .portal-cap.deny { color: var(--text-faint); }
 .portal-cap.deny .ng-icon { color: var(--text-faint); flex: none; }
@@ -820,6 +837,15 @@ html.dark .btn-google:hover:not(:disabled) {
   color: var(--accent-text);
 }
 
+.btn.btn-primary.btn-analyst-submit {
+  background: #d97706;
+  border-color: #d97706;
+  color: #ffffff;
+}
+.btn.btn-primary.btn-analyst-submit:hover:not(:disabled) {
+  background: #b45309;
+  border-color: #b45309;
+}
 .btn.btn-primary.btn-viewer-submit {
   background: #059669;
   border-color: #059669;
@@ -828,6 +854,22 @@ html.dark .btn-google:hover:not(:disabled) {
 .btn.btn-primary.btn-viewer-submit:hover:not(:disabled) {
   background: #047857;
   border-color: #047857;
+}
+.btn-analyst-cta {
+  background: #d97706;
+  border-color: #d97706;
+  color: #ffffff;
+}
+.btn-analyst-cta:hover:not(:disabled) {
+  background: #b45309;
+  border-color: #b45309;
+}
+.setup-callout-analyst {
+  border-color: rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.1);
+}
+.setup-callout-analyst .ng-icon {
+  color: #f59e0b;
 }
 
 .portal-switch-row {
@@ -838,7 +880,7 @@ html.dark .btn-google:hover:not(:disabled) {
   flex-wrap: wrap;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 8px;
   font-size: 12px;
   color: var(--text-subtle);
 }
@@ -853,8 +895,10 @@ html.dark .btn-google:hover:not(:disabled) {
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+.portal-switch-link.portal-switch-analyst { color: #f59e0b; }
+.portal-switch-link.portal-switch-viewer { color: #10b981; }
 .portal-switch-link:hover {
-  color: var(--accent);
+  opacity: 0.85;
 }
 
 .login-device-note {
@@ -905,11 +949,33 @@ html.dark .sidebar {
   border-bottom: 1px solid var(--border);
 }
 
+.ng-brand-logo {
+  display: block;
+  flex: none;
+  object-fit: cover;
+  border-radius: 10px;
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  background: #070b14;
+  box-shadow: 0 2px 10px rgba(2, 132, 199, 0.22);
+}
+.ng-brand-logo-hero {
+  border-radius: 12px;
+  border-color: rgba(56, 189, 248, 0.55);
+  box-shadow: 0 4px 18px rgba(14, 165, 233, 0.3);
+}
+
 .brand-row {
   display: flex;
   align-items: center;
   gap: 10px;
   min-width: 0;
+}
+
+.brand-stack {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.15;
 }
 
 .brand-name {
@@ -919,6 +985,31 @@ html.dark .sidebar {
   letter-spacing: -0.02em;
   color: var(--text-primary);
   white-space: nowrap;
+}
+.brand-name-lg {
+  font-size: 19px;
+}
+
+.brand-sub {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  white-space: nowrap;
+}
+.brand-sub-light {
+  color: #7dd3fc;
+}
+
+.login-card-brand {
+  display: none;
+  align-items: center;
+  gap: 11px;
+  padding-bottom: 14px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border);
 }
 
 .sidebar-nav {
@@ -1186,6 +1277,13 @@ html.dark .sidebar {
   font-size: 11px;
   color: var(--text-subtle);
 }
+.analyst-mode-bar {
+  background: rgba(245, 158, 11, 0.1);
+  border-bottom-color: rgba(245, 158, 11, 0.35);
+}
+.analyst-mode-bar .viewer-mode-main {
+  color: #f59e0b;
+}
 
 .role-notice-bar {
   display: flex;
@@ -1211,15 +1309,29 @@ html.dark .sidebar {
 .role-notice-bar.admin-bar .ng-icon {
   color: var(--accent-text);
 }
+.role-notice-bar.analyst-bar {
+  border-color: rgba(245, 158, 11, 0.4);
+  background: rgba(245, 158, 11, 0.1);
+}
+.role-notice-bar.analyst-bar .ng-icon {
+  color: #f59e0b;
+}
 
 .rbac-matrix-table th.rbac-active-col,
-.rbac-matrix-table td.rbac-active-col {
-  background: rgba(14, 165, 233, 0.07);
+.rbac-matrix-table td.rbac-active-col,
+.rbac-matrix-table th.rbac-active-admin,
+.rbac-matrix-table td.rbac-active-admin {
+  background: rgba(14, 165, 233, 0.08);
+}
+.rbac-matrix-table th.rbac-active-analyst,
+.rbac-matrix-table td.rbac-active-analyst {
+  background: rgba(245, 158, 11, 0.1);
 }
 .rbac-matrix-table th.rbac-active-viewer,
 .rbac-matrix-table td.rbac-active-viewer {
   background: rgba(16, 185, 129, 0.09);
 }
+.rbac-portal-text { font-size: 11.5px; font-weight: 600; color: var(--text-primary); }
 .rbac-yes { color: #10b981; font-weight: 600; display: inline-flex; align-items: center; gap: 4px; }
 .rbac-no { color: var(--text-faint); display: inline-flex; align-items: center; gap: 4px; }
 .rbac-partial { color: var(--amber); font-weight: 600; }
@@ -2243,6 +2355,7 @@ html.dark .mobile-bottom-nav {
 
 @media (min-width: 1024px) {
   .topbar-crumb { display: inline; }
+  .topbar-brand-crumb { display: inline-flex; align-items: center; gap: 7px; font-weight: 600; color: var(--text-secondary); }
   .desktop-cta { display: inline-flex; }
   .login-shell { grid-template-columns: repeat(12, minmax(0, 1fr)); align-items: stretch; }
   .login-hero {
@@ -2260,6 +2373,7 @@ html.dark .mobile-bottom-nav {
   .login-hero-title { font-size: 38px; }
   .login-panel { order: 2; grid-column: span 5; min-height: 100dvh; padding: 28px 36px; }
   .login-card { padding: 26px 28px; }
+  .login-card-brand { display: flex; }
   .login-mobile-brand { display: none; }
   .kpi-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .widgets-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }

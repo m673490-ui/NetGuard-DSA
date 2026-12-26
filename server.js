@@ -24,10 +24,12 @@ import {
   toggleBlockedIp,
   updateAlertTriage,
 } from './src/db/securityOps.js';
+import { ROLES } from './js/core/roles.js';
 import {
   authenticatePasswordUser,
   createPasswordUser,
   createSessionForUser,
+  createStaffUserByAdmin,
   deletePendingUser,
   getBootstrapStatus,
   hashTokenSha256,
@@ -40,7 +42,7 @@ import {
 } from './src/db/users.js';
 import { adminAuth } from './src/lib/firebase-admin.js';
 import { addSseClient, broadcastEvent, disconnectUserSessions } from './src/lib/sse.js';
-import { requireAdmin, requireAuth } from './src/middleware/auth.js';
+import { requireAdmin, requireAuth, requireOps } from './src/middleware/auth.js';
 
 dotenv.config();
 
@@ -65,14 +67,6 @@ const getClientIp = (req) => {
   if (typeof fwd === 'string') return fwd.split(',')[0].trim();
   return req.socket?.remoteAddress ?? 'unknown';
 };
-
-function requireAnalystOrAdmin(req, res, next) {
-  if (!req.authUser || (req.authUser.role !== 'Admin' && req.authUser.role !== 'Analyst')) {
-    res.status(403).json({ error: 'Analyst or Administrator permission required.' });
-    return;
-  }
-  next();
-}
 
 // ---------- Real-Time Server-Sent Events (SSE) ----------
 app.get('/api/events', requireAuth, (req, res) => {
@@ -294,6 +288,38 @@ app.get('/api/users', requireAuth, requireAdmin, async (_req, res) => {
   }
 });
 
+app.post('/api/users/create', requireAuth, requireAdmin, async (req, res) => {
+  const body = req.body ?? {};
+  const username = typeof body.username === 'string' ? body.username : '';
+  const displayName = typeof body.displayName === 'string' ? body.displayName : '';
+  const email = typeof body.email === 'string' ? body.email : '';
+  const password = typeof body.password === 'string' ? body.password : '';
+  const role = Object.values(ROLES).includes(body.role) ? body.role : ROLES.ANALYST;
+  const userAgent = req.headers['user-agent'];
+  const deviceLabel = summarizeDevice(userAgent);
+
+  try {
+    const result = await createStaffUserByAdmin({
+      username,
+      displayName,
+      email,
+      password,
+      role,
+      adminActor: req.authUser.username,
+      deviceLabel,
+      ipAddress: getClientIp(req),
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    broadcastEvent('pending_users_changed', { username: result.user.username, action: 'created' }, { adminsOnly: true });
+    res.status(201).json({ user: result.user });
+  } catch (err) {
+    res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to create account.' });
+  }
+});
+
 app.patch('/api/users/:id', requireAuth, requireAdmin, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
@@ -302,7 +328,7 @@ app.patch('/api/users/:id', requireAuth, requireAdmin, async (req, res) => {
   }
 
   const body = req.body ?? {};
-  const role = body.role === 'Admin' || body.role === 'Analyst' || body.role === 'Viewer' ? body.role : undefined;
+  const role = Object.values(ROLES).includes(body.role) ? body.role : undefined;
   const approved = typeof body.approved === 'boolean' ? body.approved : undefined;
   const unlock = Boolean(body.unlock);
 
@@ -505,7 +531,7 @@ app.get('/api/alerts/persisted', requireAuth, async (req, res) => {
   }
 });
 
-app.patch('/api/alerts/:alertKey/triage', requireAuth, requireAnalystOrAdmin, async (req, res) => {
+app.patch('/api/alerts/:alertKey/triage', requireAuth, requireOps, async (req, res) => {
   const alertKey = decodeURIComponent(req.params.alertKey || '');
   const body = req.body ?? {};
   try {
@@ -577,7 +603,7 @@ app.get('/api/firewall/blocked', requireAuth, async (_req, res) => {
   }
 });
 
-app.post('/api/firewall/blocked', requireAuth, requireAnalystOrAdmin, async (req, res) => {
+app.post('/api/firewall/blocked', requireAuth, requireOps, async (req, res) => {
   const body = req.body ?? {};
   try {
     const result = await addBlockedIp({
@@ -602,7 +628,7 @@ app.post('/api/firewall/blocked', requireAuth, requireAnalystOrAdmin, async (req
   }
 });
 
-app.patch('/api/firewall/blocked/:id', requireAuth, requireAnalystOrAdmin, async (req, res) => {
+app.patch('/api/firewall/blocked/:id', requireAuth, requireOps, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     res.status(400).json({ error: 'Invalid rule ID.' });
@@ -626,7 +652,7 @@ app.patch('/api/firewall/blocked/:id', requireAuth, requireAnalystOrAdmin, async
   }
 });
 
-app.delete('/api/firewall/blocked/:id', requireAuth, requireAnalystOrAdmin, async (req, res) => {
+app.delete('/api/firewall/blocked/:id', requireAuth, requireOps, async (req, res) => {
   const id = Number(req.params.id);
   if (!Number.isInteger(id) || id <= 0) {
     res.status(400).json({ error: 'Invalid rule ID.' });

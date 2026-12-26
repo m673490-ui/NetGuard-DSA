@@ -1,21 +1,22 @@
 import crypto from 'node:crypto';
 import { and, desc, eq, gt, isNull, sql } from 'drizzle-orm';
+import {
+  ROLES,
+  getPortalMismatchError,
+  isRoleAllowedOnPortal,
+  normalizePortal,
+  normalizeRole,
+  requiredPortalForRole,
+} from '../../js/core/roles.js';
 import { db } from './index.js';
 import { authAuditLogs, loginSessions, users } from './schema.js';
+
+export { normalizePortal, requiredPortalForRole };
 
 export const MAX_FAILED_ATTEMPTS = 5;
 export const LOCKOUT_MS = 120_000;
 export const DEFAULT_SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 export const EXTENDED_SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
-
-export function normalizePortal(portal) {
-  const p = String(portal ?? '').trim().toLowerCase();
-  return p === 'admin' || p === 'viewer' ? p : null;
-}
-
-export function requiredPortalForRole(role) {
-  return role === 'Admin' || role === 'Analyst' ? 'admin' : 'viewer';
-}
 
 export function sanitizeUser(row) {
   const role = row.role === 'Admin' || row.role === 'Analyst' ? row.role : 'Viewer';
@@ -135,7 +136,7 @@ export async function upsertGoogleUser({ uid, email: rawEmail, displayName: rawD
   }
   const cleanPortal = normalizePortal(portal);
   if (!cleanPortal) {
-    return { ok: false, status: 400, error: 'Please select a valid login portal (Admin or Viewer).' };
+    return { ok: false, status: 400, error: 'Please select a valid login portal (Admin, Analyst, or Viewer).' };
   }
 
   const baseUsername = email.split('@')[0].replace(/[^a-z0-9._-]/g, '').slice(0, 28) || 'user';
@@ -150,8 +151,7 @@ export async function upsertGoogleUser({ uid, email: rawEmail, displayName: rawD
     const now = new Date();
     if (existingByEmail.length > 0) {
       const target = existingByEmail[0];
-      const expectedPortal = requiredPortalForRole(target.role);
-      if (cleanPortal !== expectedPortal) {
+      if (!isRoleAllowedOnPortal(target.role, cleanPortal)) {
         await logAuthEvent({
           userId: target.id,
           actor: target.username,
@@ -164,10 +164,7 @@ export async function upsertGoogleUser({ uid, email: rawEmail, displayName: rawD
         return {
           ok: false,
           status: 403,
-          error:
-            cleanPortal === 'admin'
-              ? 'Viewer accounts cannot sign in on the Admin Login page. Please use the Viewer Login page.'
-              : 'Administrator and Analyst accounts must sign in on the Admin Login page.',
+          error: getPortalMismatchError(target.role, cleanPortal),
         };
       }
       if (!target.approved) {
@@ -207,19 +204,22 @@ export async function upsertGoogleUser({ uid, email: rawEmail, displayName: rawD
       .where(eq(users.role, 'Admin'));
 
     const isFirstAdmin = Number(adminCount) === 0;
-    if (!isFirstAdmin && cleanPortal === 'admin') {
+    if (!isFirstAdmin && cleanPortal !== 'viewer') {
       await logAuthEvent({
         actor: baseUsername,
         eventType: 'portal_mismatch',
         portal: cleanPortal,
         deviceInfo: deviceLabel,
         ipAddress,
-        details: 'Blocked unregistered Google account from creating access on the Admin portal.',
+        details: `Blocked unregistered Google account from creating access on the ${cleanPortal} portal.`,
       });
       return {
         ok: false,
         status: 403,
-        error: 'New accounts can only be created through the Viewer Login page. Admin access must be granted by an existing Administrator.',
+        error:
+          cleanPortal === 'analyst'
+            ? 'Analyst accounts must be provisioned by an Administrator. Use the Viewer Login page to request new access.'
+            : 'New accounts can only be created through the Viewer Login page. Admin access must be granted by an existing Administrator.',
       };
     }
 
@@ -304,11 +304,14 @@ export async function createPasswordUser({ username, displayName, email, passwor
       .where(eq(users.role, 'Admin'));
 
     const isInitialAdmin = Number(adminCount) === 0;
-    if (!isInitialAdmin && cleanPortal === 'admin') {
+    if (!isInitialAdmin && cleanPortal !== 'viewer') {
       return {
         ok: false,
         status: 403,
-        error: 'Self-registration is only available on the Viewer Login page. Administrator accounts are managed by an existing Admin.',
+        error:
+          cleanPortal === 'analyst'
+            ? 'Analyst credentials are provisioned by an Administrator in Settings.'
+            : 'Self-registration is only available on the Viewer Login page. Administrator accounts are managed by an existing Admin.',
       };
     }
 
@@ -363,6 +366,82 @@ export async function createPasswordUser({ username, displayName, email, passwor
   }
 }
 
+export async function createStaffUserByAdmin({
+  username,
+  displayName,
+  email,
+  password,
+  role = ROLES.ANALYST,
+  adminActor,
+  deviceLabel,
+  ipAddress,
+}) {
+  const cleanUser = String(username || '').trim().toLowerCase();
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const cleanDisplay = String(displayName ?? '').trim() || cleanUser;
+  const cleanRole = normalizeRole(role);
+
+  if (!/^[a-z0-9._-]{3,32}$/.test(cleanUser)) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'Username must be 3–32 characters using letters, numbers, dots, underscores, or hyphens.',
+    };
+  }
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+    return { ok: false, status: 400, error: 'Please enter a valid email address.' };
+  }
+  const pwCheck = validatePasswordStrengthServer(password);
+  if (!pwCheck.valid) {
+    return { ok: false, status: 400, error: pwCheck.reason ?? 'Password does not meet requirements.' };
+  }
+
+  try {
+    const existing = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(sql`${users.username} = ${cleanUser} OR ${users.email} = ${cleanEmail}`)
+      .limit(1);
+
+    if (existing.length > 0) {
+      return { ok: false, status: 409, error: 'An account with that username or email already exists.' };
+    }
+
+    const { salt, hash } = await hashPasswordScrypt(password);
+    const assignedPortal = requiredPortalForRole(cleanRole);
+
+    const [created] = await db
+      .insert(users)
+      .values({
+        uid: `local:${crypto.randomUUID()}`,
+        username: cleanUser,
+        displayName: cleanDisplay,
+        email: cleanEmail,
+        role: cleanRole,
+        provider: 'password',
+        approved: true,
+        passwordSalt: salt,
+        passwordHash: hash,
+      })
+      .returning();
+
+    await logAuthEvent({
+      userId: created.id,
+      actor: adminActor || 'admin',
+      eventType: 'staff_created',
+      portal: assignedPortal,
+      deviceInfo: deviceLabel,
+      ipAddress,
+      details: `Provisioned approved ${cleanRole} account "${created.username}" for the ${assignedPortal} portal.`,
+    });
+
+    return { ok: true, user: sanitizeUser(created) };
+  } catch (error) {
+    console.error('Database staff user creation failed:', error);
+    throw new Error('Failed to create account in the database.', { cause: error });
+  }
+}
+
 export async function createSessionForUser(userId, deviceLabel, userAgent, remember = false, portal = 'viewer') {
   const rawToken = generateOpaqueToken();
   const tokenHash = hashTokenSha256(rawToken);
@@ -390,7 +469,7 @@ export async function authenticatePasswordUser({ identifier, password, remember,
   const cleanId = String(identifier || '').trim().toLowerCase();
   const cleanPortal = normalizePortal(portal);
   if (!cleanPortal) {
-    return { ok: false, status: 400, error: 'Please select a valid login portal (Admin or Viewer).' };
+    return { ok: false, status: 400, error: 'Please select a valid login portal (Admin, Analyst, or Viewer).' };
   }
   if (!cleanId || !password) {
     return { ok: false, status: 400, error: 'Username/email and password are required.' };
@@ -470,8 +549,7 @@ export async function authenticatePasswordUser({ identifier, password, remember,
       return { ok: false, status: 403, error: 'Your account is pending Administrator approval.' };
     }
 
-    const expectedPortal = requiredPortalForRole(row.role);
-    if (cleanPortal !== expectedPortal) {
+    if (!isRoleAllowedOnPortal(row.role, cleanPortal)) {
       await logAuthEvent({
         userId: row.id,
         actor: row.username,
@@ -484,10 +562,7 @@ export async function authenticatePasswordUser({ identifier, password, remember,
       return {
         ok: false,
         status: 403,
-        error:
-          cleanPortal === 'admin'
-            ? 'Viewer accounts cannot sign in on the Admin Login page. Please use the Viewer Login page.'
-            : 'Administrator and Analyst accounts must sign in on the Admin Login page.',
+        error: getPortalMismatchError(row.role, cleanPortal),
       };
     }
 

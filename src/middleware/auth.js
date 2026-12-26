@@ -1,3 +1,4 @@
+import { isAdminRole, isOpsRole } from '../../js/core/roles.js';
 import { getUserByFirebaseUid, getUserBySessionToken } from '../db/users.js';
 import { adminAuth } from '../lib/firebase-admin.js';
 
@@ -53,8 +54,16 @@ export async function requireAuth(req, res, next) {
 }
 
 export function requireAdmin(req, res, next) {
-  if (!req.authUser || req.authUser.role !== 'Admin') {
+  if (!req.authUser || !isAdminRole(req.authUser.role)) {
     res.status(403).json({ error: 'Administrator permission required.' });
+    return;
+  }
+  next();
+}
+
+export function requireOps(req, res, next) {
+  if (!req.authUser || !isOpsRole(req.authUser.role)) {
+    res.status(403).json({ error: 'Analyst or Administrator permission required.' });
     return;
   }
   next();
