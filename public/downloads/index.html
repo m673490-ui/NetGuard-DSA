@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>NetGuard — Downloads (Presentation Video &amp; DSA Project Report)</title>
+    <link rel="icon" href="/assets/netguard-logo.jpg" />
+    <style>
+      body {
+        margin: 0;
+        font-family: system-ui, -apple-system, sans-serif;
+        background: #070d19;
+        color: #f8fafc;
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        box-sizing: border-box;
+      }
+      .card {
+        width: 100%;
+        max-width: 960px;
+        background: #0f172a;
+        border: 1px solid rgba(56, 189, 248, 0.3);
+        border-radius: 18px;
+        padding: 24px;
+        box-shadow: 0 20px 50px rgba(0, 0, 0, 0.5);
+      }
+      .head {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        margin-bottom: 18px;
+      }
+      .head img {
+        width: 48px;
+        height: 48px;
+        border-radius: 12px;
+        object-fit: cover;
+      }
+      h1 { margin: 0; font-size: 20px; }
+      p { margin: 4px 0 0; font-size: 13px; color: #94a3b8; }
+      video {
+        width: 100%;
+        border-radius: 12px;
+        background: #000;
+        border: 1px solid rgba(148, 163, 184, 0.25);
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 12px;
+        margin-top: 16px;
+      }
+      a.btn {
+        display: inline-block;
+        text-decoration: none;
+        padding: 10px 18px;
+        border-radius: 10px;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      .btn-primary { background: #0284c7; color: #fff; }
+      .btn-accent { background: #059669; color: #fff; }
+      .btn-secondary { background: #1e293b; color: #e2e8f0; border: 1px solid rgba(148, 163, 184, 0.3); }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="head">
+        <img src="/assets/netguard-logo.jpg" alt="NetGuard logo" />
+        <div>
+          <h1>NetGuard — Presentation Video &amp; DSA Project Report</h1>
+          <p>7:01 HD Video (28 MB MP4) · 32-Page Humanized UET Lahore Format Report (5.7 MB PDF · 28 Figures)</p>
+        </div>
+      </div>
+      <video controls playsinline preload="metadata" src="./netguard-presentation-roman-urdu.mp4"></video>
+      <div class="actions">
+        <a class="btn btn-accent" href="./NetGuard_DSA_Project_Report.pdf" download>Download Project Report (.pdf)</a>
+        <a class="btn btn-primary" href="./netguard-presentation-roman-urdu.mp4" download>Download Video (.mp4)</a>
+        <a class="btn btn-secondary" href="./netguard-roman-urdu-script.md" download>Download Roman Urdu Script (.md)</a>
+        <a class="btn btn-secondary" href="/">Back to NetGuard App</a>
+      </div>
+    </div>
+  </body>
+</html>

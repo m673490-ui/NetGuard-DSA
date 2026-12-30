@@ -305,6 +305,7 @@ export function renderLoginView() {
             portal === 'choose'
               ? `
             ${err ? `<div class="alert-error" role="alert">${esc(err)}</div>` : ''}
+            ${store.apiErrorNotice ? `<div class="alert-error" role="alert">${esc(store.apiErrorNotice)}</div>` : ''}
             ${notice ? `<div class="alert-success" role="status">${esc(notice)}</div>` : ''}
             <div class="portal-list" role="navigation" aria-label="Login portals">
               ${PORTAL_IDS.map((pid) => {
@@ -378,6 +379,7 @@ export function renderLoginView() {
             }
 
             ${err ? `<div class="alert-error" role="alert">${esc(err)}</div>` : ''}
+            ${!err && store.apiErrorNotice ? `<div class="alert-error" role="alert">${esc(store.apiErrorNotice)}</div>` : ''}
             ${notice ? `<div class="alert-success" role="status">${esc(notice)}</div>` : ''}
 
             <button type="button" class="btn-google" data-action="google-signin" ${busy ? 'disabled' : ''}>

@@ -13,7 +13,7 @@ export async function resolveAuthFromToken(token) {
     // Fall through to Firebase check only if JWT-shaped
   }
 
-  if (token.split('.').length === 3) {
+  if (adminAuth && token.split('.').length === 3) {
     try {
       const decoded = await adminAuth.verifyIdToken(token);
       const dbUser = await getUserByFirebaseUid(decoded.uid);

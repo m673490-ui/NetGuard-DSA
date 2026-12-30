@@ -25,6 +25,12 @@ import {
   generateAmbientPacketBatch,
   generateSimulationPacket,
 } from './core/simulator.js';
+import {
+  apiUrl,
+  formatAuthConnectionError,
+  isNetlifyStaticOrigin,
+  readJsonSafe,
+} from './api.js';
 import { getFreshGoogleToken, signInWithGooglePopup, signOutGoogle } from './firebaseClient.js';
 
 export function isValidIpOrCidrClient(raw) {
@@ -167,6 +173,7 @@ class NetGuardStore {
     this.authModeSource = null; // 'sql' | 'google'
     this.dbNeedsInitialAdmin = false;
     this.dbBootstrapLoaded = false;
+    this.apiErrorNotice = null;
     this.currentUser = null;
 
     this.records = this.packetQueue.toArray();
@@ -535,9 +542,22 @@ class NetGuardStore {
 
   async checkBootstrapStatus() {
     try {
-      const res = await fetch('/api/auth/bootstrap-status');
-      if (!res.ok) return;
-      const data = await res.json();
+      const res = await fetch(apiUrl('/api/auth/bootstrap-status'));
+      const parsed = await readJsonSafe(res);
+      if (parsed.isHtml) {
+        this.apiErrorNotice =
+          'Backend API is not connected on this host. Deploy with netlify.toml + DATABASE_URL, or set VITE_API_BASE_URL to your hosted NetGuard server.';
+        this.notify();
+        return;
+      }
+      if (res.status === 503 && parsed.data?.code === 'DB_NOT_CONFIGURED') {
+        this.apiErrorNotice = parsed.data.error;
+        this.notify();
+        return;
+      }
+      if (!res.ok || !parsed.data) return;
+      this.apiErrorNotice = null;
+      const data = parsed.data;
       this.dbNeedsInitialAdmin = Boolean(data.needsInitialAdmin);
       this.dbBootstrapLoaded = true;
       if (this.dbNeedsInitialAdmin && !this.currentUser) {
@@ -579,7 +599,14 @@ class NetGuardStore {
 
   async _connectSse() {
     this._disconnectSse();
-    if (!this.currentUser || this.authModeSource === 'sandbox' || typeof window.EventSource !== 'function') return;
+    if (
+      !this.currentUser ||
+      this.authModeSource === 'sandbox' ||
+      isNetlifyStaticOrigin() ||
+      typeof window.EventSource !== 'function'
+    ) {
+      return;
+    }
     let token = '';
     if (this.authModeSource === 'sql' && this.sessionToken) {
       token = this.sessionToken;
@@ -589,7 +616,7 @@ class NetGuardStore {
     if (!token) return;
 
     try {
-      const es = new window.EventSource(`/api/events?token=${encodeURIComponent(token)}`);
+      const es = new window.EventSource(apiUrl(`/api/events?token=${encodeURIComponent(token)}`));
       this._sseSource = es;
       es.addEventListener('ready', () => {
         this.sseStatus = 'live';
@@ -653,7 +680,7 @@ class NetGuardStore {
         if (this.authModeSource === 'sql' && this.sessionToken) {
           try {
             const headers = await this._getAuthHeaders();
-            const check = await fetch('/api/auth/me', { headers });
+            const check = await fetch(apiUrl('/api/auth/me'), { headers });
             if (check.status === 401) {
               await this.logout();
               this.ui.loginError = 'Your active session was revoked by a user or administrator.';
@@ -889,7 +916,7 @@ class NetGuardStore {
     let probeOk = false;
     try {
       const t0 = performance.now();
-      const res = await fetch(`/api/auth/bootstrap-status?_p=${Date.now()}`, { cache: 'no-store' });
+      const res = await fetch(apiUrl(`/api/auth/bootstrap-status?_p=${Date.now()}`), { cache: 'no-store' });
       if (res.ok) {
         rttMs = Math.max(1, Math.round(performance.now() - t0));
         probeOk = true;
@@ -1035,7 +1062,7 @@ class NetGuardStore {
       for (let i = 0; i < pingCount; i++) {
         try {
           const t0 = performance.now();
-          const r = await fetch(`/api/network/speedtest/ping?_st=${Date.now()}_${i}`, {
+          const r = await fetch(apiUrl(`/api/network/speedtest/ping?_st=${Date.now()}_${i}`), {
             cache: 'no-store',
             headers: authHeaders,
           });
@@ -1077,7 +1104,7 @@ class NetGuardStore {
       let totalDlBytes = 0;
       let lastUiEmit = 0;
       for (let p = 0; p < dlPasses; p++) {
-        const dlRes = await fetch(`/api/network/speedtest/download?bytes=${dlChunkBytes}&_t=${Date.now()}_${p}`, {
+        const dlRes = await fetch(apiUrl(`/api/network/speedtest/download?bytes=${dlChunkBytes}&_t=${Date.now()}_${p}`), {
           cache: 'no-store',
           headers: authHeaders,
         });
@@ -1122,7 +1149,7 @@ class NetGuardStore {
       const ulStartAll = performance.now();
       let totalUlBytes = 0;
       for (let p = 0; p < ulPasses; p++) {
-        const ulRes = await fetch(`/api/network/speedtest/upload?_p=${Date.now()}_${p}`, {
+        const ulRes = await fetch(apiUrl(`/api/network/speedtest/upload?_p=${Date.now()}_${p}`), {
           method: 'POST',
           headers: { ...authHeaders, 'Content-Type': 'application/octet-stream' },
           body: ulPayload,
@@ -1628,7 +1655,7 @@ class NetGuardStore {
     }
     try {
       const { idToken } = await signInWithGooglePopup();
-      const res = await fetch('/api/auth/google', {
+      const res = await fetch(apiUrl('/api/auth/google'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -1636,15 +1663,20 @@ class NetGuardStore {
         },
         body: JSON.stringify({ portal: cleanPortal }),
       });
-      const data = await res.json();
+      const parsed = await readJsonSafe(res);
+      const data = parsed.data || {};
       if (!res.ok || !data.user) {
-        return { ok: false, error: data.error || 'Could not sign in with Google.' };
+        return {
+          ok: false,
+          error: formatAuthConnectionError(res, parsed, 'Could not sign in with Google.'),
+        };
       }
       this.currentUser = data.user;
       this.sessionToken = null;
       this.authModeSource = 'google';
       this.dbNeedsInitialAdmin = false;
       this.dbBootstrapLoaded = true;
+      this.apiErrorNotice = null;
       this.ui.loginError = null;
       this.ui.loginNotice = null;
       this._appendAudit(data.user.username, data.user.role, 'Auth', 'GoogleSignInSucceeded', `Authenticated via Google on ${cleanPortal} portal (${data.user.email}).`);
@@ -1652,9 +1684,14 @@ class NetGuardStore {
       void this._postAuthHydration();
       return { ok: true };
     } catch (err) {
-      const msg = err?.code === 'auth/popup-closed-by-user'
-        ? 'Google sign-in popup was closed before completing.'
-        : err?.message || 'Google sign-in failed.';
+      let msg = err?.message || 'Google sign-in failed.';
+      if (err?.code === 'auth/popup-closed-by-user') {
+        msg = 'Google sign-in popup was closed before completing.';
+      } else if (err?.code === 'auth/unauthorized-domain') {
+        msg = 'This domain is not authorized in Firebase Authentication yet. Add your Netlify domain under Firebase Console > Authentication > Settings > Authorized domains.';
+      } else if (err?.code === 'auth/popup-blocked') {
+        msg = 'Sign-in pop-up was blocked by your browser. Please allow pop-ups or use username and password login.';
+      }
       return { ok: false, error: msg };
     }
   }
@@ -1670,22 +1707,25 @@ class NetGuardStore {
       return { ok: false, error: 'Please select the Admin, Analyst, or Viewer Login page first.' };
     }
     try {
-      const res = await fetch('/api/auth/login', {
+      const res = await fetch(apiUrl('/api/auth/login'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ identifier: cleanId, password, remember, portal: cleanPortal }),
       });
-      const data = await res.json();
+      const parsed = await readJsonSafe(res);
+      const data = parsed.data || {};
       if (!res.ok || !data.user || !data.token) {
-        this._appendAudit(cleanId || 'unknown', 'System', 'Auth', 'LoginFailed', data.error || 'Failed login');
+        const errorMsg = formatAuthConnectionError(res, parsed, 'Invalid credentials.');
+        this._appendAudit(cleanId || 'unknown', 'System', 'Auth', 'LoginFailed', errorMsg);
         this.notify();
-        return { ok: false, error: data.error || 'Invalid credentials.' };
+        return { ok: false, error: errorMsg };
       }
 
       this.currentUser = data.user;
       this.sessionToken = data.token;
       this.authModeSource = 'sql';
       this.dbNeedsInitialAdmin = false;
+      this.apiErrorNotice = null;
       try {
         if (remember) localStorage.setItem(STORAGE_KEYS.rememberedUser, cleanId);
         else localStorage.removeItem(STORAGE_KEYS.rememberedUser);
@@ -1695,14 +1735,14 @@ class NetGuardStore {
       void this._postAuthHydration();
       return { ok: true };
     } catch {
-      return { ok: false, error: 'Unable to reach authentication server.' };
+      return { ok: false, error: 'Unable to reach authentication server. Check your internet connection or Netlify API configuration.' };
     }
   }
 
   async registerUser(username, displayName, email, password, autoSignInIfAdmin = false, portal = 'viewer') {
     const cleanPortal = normalizePortal(portal) || 'viewer';
     try {
-      const res = await fetch('/api/auth/register', {
+      const res = await fetch(apiUrl('/api/auth/register'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1713,9 +1753,10 @@ class NetGuardStore {
           portal: cleanPortal,
         }),
       });
-      const data = await res.json();
+      const parsed = await readJsonSafe(res);
+      const data = parsed.data || {};
       if (!res.ok || !data.user) {
-        return { ok: false, error: data.error || 'Registration failed.' };
+        return { ok: false, error: formatAuthConnectionError(res, parsed, 'Registration failed.') };
       }
 
       if (data.isInitialAdmin && data.token && autoSignInIfAdmin !== false) {
@@ -1724,6 +1765,7 @@ class NetGuardStore {
         this.authModeSource = 'sql';
         this.dbNeedsInitialAdmin = false;
         this.dbBootstrapLoaded = true;
+        this.apiErrorNotice = null;
         this._appendAudit(data.user.username, 'Admin', 'Auth', 'InitialAdminCreated', 'Initial administrator saved in SQL database.');
         this.notify();
         void this._postAuthHydration();
@@ -1734,7 +1776,7 @@ class NetGuardStore {
       this.notify();
       return { ok: true, signedIn: false, message: data.message };
     } catch {
-      return { ok: false, error: 'Unable to reach registration server.' };
+      return { ok: false, error: 'Unable to reach registration server. Check your internet connection or Netlify API configuration.' };
     }
   }
 
@@ -1742,7 +1784,7 @@ class NetGuardStore {
     if (!this.currentUser || this.currentUser.role !== 'Admin' || this.authModeSource === 'sandbox') return;
     try {
       const headers = await this._getAuthHeaders();
-      const res = await fetch('/api/users', { headers });
+      const res = await fetch(apiUrl('/api/users'), { headers });
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data.users)) {
@@ -1756,7 +1798,7 @@ class NetGuardStore {
     if (!this.currentUser || this.authModeSource === 'sandbox') return;
     try {
       const headers = await this._getAuthHeaders();
-      const res = await fetch('/api/auth/activity', { headers });
+      const res = await fetch(apiUrl('/api/auth/activity'), { headers });
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data.activity)) {
@@ -1779,7 +1821,7 @@ class NetGuardStore {
     if (this.authModeSource === 'sql' && this.sessionToken) {
       try {
         const headers = await this._getAuthHeaders();
-        await fetch('/api/auth/logout', { method: 'POST', headers });
+        await fetch(apiUrl('/api/auth/logout'), { method: 'POST', headers });
       } catch {}
     } else if (this.authModeSource === 'google') {
       try {
@@ -1818,7 +1860,7 @@ class NetGuardStore {
     if (!this.currentUser || this.authModeSource === 'sandbox') return;
     try {
       const headers = await this._getAuthHeaders();
-      const res = await fetch('/api/sessions', { headers });
+      const res = await fetch(apiUrl('/api/sessions'), { headers });
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data.sessions)) {
@@ -1838,7 +1880,7 @@ class NetGuardStore {
     }
     try {
       const headers = await this._getAuthHeaders();
-      const res = await fetch(`/api/sessions/${sessionId}`, { method: 'DELETE', headers });
+      const res = await fetch(apiUrl(`/api/sessions/${sessionId}`), { method: 'DELETE', headers });
       if (res.ok) {
         this.ui.sessionNotice = `Session #${sessionId} revoked successfully.`;
         await this.loadActiveSessions();
@@ -1858,7 +1900,7 @@ class NetGuardStore {
     if (!this.currentUser || this.authModeSource === 'sandbox') return;
     try {
       const headers = await this._getAuthHeaders();
-      const res = await fetch('/api/firewall/blocked', { headers });
+      const res = await fetch(apiUrl('/api/firewall/blocked'), { headers });
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data.rules)) {
@@ -1894,7 +1936,7 @@ class NetGuardStore {
     }
     try {
       const headers = await this._getAuthHeaders();
-      const res = await fetch('/api/firewall/blocked', {
+      const res = await fetch(apiUrl('/api/firewall/blocked'), {
         method: 'POST',
         headers,
         body: JSON.stringify({ ipOrCidr: cleanIp, direction, severity, reason }),
@@ -1917,7 +1959,7 @@ class NetGuardStore {
     }
     try {
       const headers = await this._getAuthHeaders();
-      const res = await fetch(`/api/firewall/blocked/${id}`, {
+      const res = await fetch(apiUrl(`/api/firewall/blocked/${id}`), {
         method: 'PATCH',
         headers,
         body: JSON.stringify({ active: Boolean(active) }),
@@ -1935,7 +1977,7 @@ class NetGuardStore {
     }
     try {
       const headers = await this._getAuthHeaders();
-      const res = await fetch(`/api/firewall/blocked/${id}`, { method: 'DELETE', headers });
+      const res = await fetch(apiUrl(`/api/firewall/blocked/${id}`), { method: 'DELETE', headers });
       if (res.ok) await this.loadBlockedIps();
     } catch {}
   }
@@ -1945,7 +1987,7 @@ class NetGuardStore {
     if (!this.currentUser || this.authModeSource === 'sandbox') return;
     try {
       const headers = await this._getAuthHeaders();
-      const res = await fetch('/api/alerts/persisted?limit=100', { headers });
+      const res = await fetch(apiUrl('/api/alerts/persisted?limit=100'), { headers });
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data.alerts)) {
@@ -1975,7 +2017,7 @@ class NetGuardStore {
     if (this.authModeSource === 'sandbox') return;
     try {
       const headers = await this._getAuthHeaders();
-      await fetch(`/api/alerts/${encodeURIComponent(alertId)}/triage`, {
+      await fetch(apiUrl(`/api/alerts/${encodeURIComponent(alertId)}/triage`), {
         method: 'PATCH',
         headers,
         body: JSON.stringify({
@@ -2001,7 +2043,7 @@ class NetGuardStore {
     if (!alertKey || !this.currentUser || this.authModeSource === 'sandbox') return;
     try {
       const headers = await this._getAuthHeaders();
-      const res = await fetch(`/api/alerts/${encodeURIComponent(alertKey)}/comments`, { headers });
+      const res = await fetch(apiUrl(`/api/alerts/${encodeURIComponent(alertKey)}/comments`), { headers });
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data.comments)) {
@@ -2030,7 +2072,7 @@ class NetGuardStore {
     }
     try {
       const headers = await this._getAuthHeaders();
-      const res = await fetch(`/api/alerts/${encodeURIComponent(alertKey)}/comments`, {
+      const res = await fetch(apiUrl(`/api/alerts/${encodeURIComponent(alertKey)}/comments`), {
         method: 'POST',
         headers,
         body: JSON.stringify({ body: clean }),
@@ -2049,7 +2091,7 @@ class NetGuardStore {
     if (!this.currentUser || this.authModeSource === 'sandbox') return;
     try {
       const headers = await this._getAuthHeaders();
-      const res = await fetch('/api/captures/sessions?limit=40', { headers });
+      const res = await fetch(apiUrl('/api/captures/sessions?limit=40'), { headers });
       if (!res.ok) return;
       const data = await res.json();
       if (Array.isArray(data.sessions)) {
@@ -2063,7 +2105,7 @@ class NetGuardStore {
     if (!this.currentUser || this.authModeSource === 'sandbox') return null;
     try {
       const headers = await this._getAuthHeaders();
-      const res = await fetch('/api/captures/sessions', {
+      const res = await fetch(apiUrl('/api/captures/sessions'), {
         method: 'POST',
         headers,
         body: JSON.stringify(meta),
@@ -2090,7 +2132,7 @@ class NetGuardStore {
         const headers = await this._getAuthHeaders();
         while (this._activeDbSessionId && this._pendingDbPackets.length > 0) {
           const batch = this._pendingDbPackets.splice(0, 150);
-          await fetch('/api/captures/records', {
+          await fetch(apiUrl('/api/captures/records'), {
             method: 'POST',
             headers,
             body: JSON.stringify({ sessionId: this._activeDbSessionId, records: batch }),
@@ -2117,13 +2159,13 @@ class NetGuardStore {
     await this._flushPendingDbPackets(true);
     try {
       const headers = await this._getAuthHeaders();
-      await fetch(`/api/captures/sessions/${sid}`, {
+      await fetch(apiUrl(`/api/captures/sessions/${sid}`), {
         method: 'PATCH',
         headers,
         body: JSON.stringify({ status, alertCount: this.alerts.length }),
       });
       if (this.alerts.length > 0) {
-        await fetch('/api/alerts/sync', {
+        await fetch(apiUrl('/api/alerts/sync'), {
           method: 'POST',
           headers,
           body: JSON.stringify({ sessionId: sid, alerts: this.alerts.slice(0, 50) }),
@@ -2156,19 +2198,19 @@ class NetGuardStore {
     try {
       const headers = await this._getAuthHeaders();
       for (let i = 0; i < list.length; i += 150) {
-        await fetch('/api/captures/records', {
+        await fetch(apiUrl('/api/captures/records'), {
           method: 'POST',
           headers,
           body: JSON.stringify({ sessionId: sid, records: list.slice(i, i + 150) }),
         });
       }
-      await fetch(`/api/captures/sessions/${sid}`, {
+      await fetch(apiUrl(`/api/captures/sessions/${sid}`), {
         method: 'PATCH',
         headers,
         body: JSON.stringify({ status: 'Completed', alertCount: this.alerts.length }),
       });
       if (this.alerts.length > 0) {
-        await fetch('/api/alerts/sync', {
+        await fetch(apiUrl('/api/alerts/sync'), {
           method: 'POST',
           headers,
           body: JSON.stringify({ sessionId: sid, alerts: this.alerts.slice(0, 50) }),
@@ -2187,7 +2229,7 @@ class NetGuardStore {
     if (!this.currentUser || this.authModeSource === 'sandbox') return [];
     try {
       const headers = await this._getAuthHeaders();
-      const res = await fetch(`/api/captures/sessions/${sessionId}/records?limit=1000`, { headers });
+      const res = await fetch(apiUrl(`/api/captures/sessions/${sessionId}/records?limit=1000`), { headers });
       if (!res.ok) return [];
       const data = await res.json();
       return Array.isArray(data.records) ? data.records : [];
@@ -2209,7 +2251,7 @@ class NetGuardStore {
     if (!this.currentUser || this.authModeSource === 'sandbox') return false;
     try {
       const headers = await this._getAuthHeaders();
-      const res = await fetch(`/api/captures/sessions/${sessionId}`, { method: 'DELETE', headers });
+      const res = await fetch(apiUrl(`/api/captures/sessions/${sessionId}`), { method: 'DELETE', headers });
       if (res.ok) {
         this._appendAudit(this.currentUser.username, this.currentUser.role, 'Ingestion', 'CaptureDeleted', `Deleted saved capture session #${sessionId}.`);
         await this.loadSavedCaptures();
@@ -2227,7 +2269,7 @@ class NetGuardStore {
     if (this.authModeSource === 'sandbox') return { ok: false, error: 'Not available in sandbox mode.' };
     try {
       const headers = await this._getAuthHeaders();
-      const res = await fetch('/api/users/create', {
+      const res = await fetch(apiUrl('/api/users/create'), {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -2262,7 +2304,7 @@ class NetGuardStore {
     assertPermission(this.currentUser.role, 'manage_users');
     if (this.authModeSource === 'sandbox') return;
     const headers = await this._getAuthHeaders();
-    const res = await fetch(`/api/users/${userId}`, {
+    const res = await fetch(apiUrl(`/api/users/${userId}`), {
       method: 'PATCH',
       headers,
       body: JSON.stringify({ approved: true, role }),
@@ -2285,7 +2327,7 @@ class NetGuardStore {
     assertPermission(this.currentUser.role, 'manage_users');
     if (this.authModeSource === 'sandbox') return;
     const headers = await this._getAuthHeaders();
-    const res = await fetch(`/api/users/${userId}`, {
+    const res = await fetch(apiUrl(`/api/users/${userId}`), {
       method: 'DELETE',
       headers,
     });
@@ -2306,7 +2348,7 @@ class NetGuardStore {
     assertPermission(this.currentUser.role, 'manage_users');
     if (this.authModeSource === 'sandbox') return;
     const headers = await this._getAuthHeaders();
-    const res = await fetch(`/api/users/${userId}`, {
+    const res = await fetch(apiUrl(`/api/users/${userId}`), {
       method: 'PATCH',
       headers,
       body: JSON.stringify({ unlock: true }),
@@ -2323,7 +2365,7 @@ class NetGuardStore {
     assertPermission(this.currentUser.role, 'manage_users');
     if (this.authModeSource === 'sandbox') return;
     const headers = await this._getAuthHeaders();
-    const res = await fetch(`/api/users/${userId}`, {
+    const res = await fetch(apiUrl(`/api/users/${userId}`), {
       method: 'PATCH',
       headers,
       body: JSON.stringify({ role }),
